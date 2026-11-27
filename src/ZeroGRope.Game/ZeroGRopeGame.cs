@@ -54,6 +54,12 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
     readonly List<string> _levelFiles = new();
     readonly string? _startLevelId; // --level <파일이름>
 
+    // ---- 스크린샷 모드 (--capture <png>): 정해진 입력을 재생하고 한 프레임을 PNG로 저장한 뒤 종료 (README용)
+    readonly string? _capturePath;
+    readonly int _captureTick = 110;
+    List<InputFrame>? _demo;
+    bool _captureNow;
+
     // ---- 레벨 파일 감시 (맵 에디터에서 저장하면 바로 반영)
     FileSystemWatcher? _watcher;
     readonly object _watchLock = new();
@@ -77,6 +83,10 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
     {
         int li = Array.IndexOf(args, "--level");
         if (li >= 0 && li + 1 < args.Length) _startLevelId = args[li + 1];
+        int ci = Array.IndexOf(args, "--capture");
+        if (ci >= 0 && ci + 1 < args.Length) _capturePath = Path.GetFullPath(args[ci + 1]);
+        int ti = Array.IndexOf(args, "--capture-tick");
+        if (ti >= 0 && ti + 1 < args.Length && int.TryParse(args[ti + 1], out var t)) _captureTick = t;
         _gdm = new GraphicsDeviceManager(this)
         {
             PreferredBackBufferWidth = 1600,
@@ -119,14 +129,16 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
         catch (Exception e) { cfgMsg = "CONFIG.JSON ERROR: " + e.Message; }
 
         var (levels, lvlErr) = ScanLevels();
-        _state = new GameState(cfg, levels, new JsonBestStore(BestPath));
+        // 스크린샷 모드는 개인 기록을 읽지도 쓰지도 않는다
+        _state = new GameState(cfg, levels, _capturePath != null ? null : new JsonBestStore(BestPath));
         if (_startLevelId != null)
         {
             int si = _state.Levels.FindIndex(l => string.Equals(l.Id, _startLevelId, StringComparison.OrdinalIgnoreCase));
             if (si >= 0) _state.LoadLevel(si);
             else lvlErr ??= "NO LEVEL NAMED " + _startLevelId;
         }
-        StartWatcher();
+        if (_capturePath != null) _demo = BuildDemo();
+        else StartWatcher();
         UpdateViewSize();
         _cam.Snap(_state.Player.Pos);
         _prevKb = Keyboard.GetState();
@@ -364,8 +376,52 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
     // =================================================================
     // 루프
     // =================================================================
+    /// <summary>스크린샷용 입력: 가장 가까운 앵커에 로프를 걸고 잠깐 감아서 휘두르는 장면.</summary>
+    List<InputFrame> BuildDemo()
+    {
+        var p = _state.Player.Pos;
+        var anchor = _state.Level.Anchors.OrderBy(a => (a - p).Length).FirstOrDefault(p + new Vec2d(300, -150));
+        // 로프를 건 다음 아래로 부스트 → 줄이 바로 팽팽해져서 원을 그림 → 감아서 가속
+        var frames = new List<InputFrame>
+        {
+            new() { Events = new[] { InputEvent.FireRope(anchor.X, anchor.Y) } },
+            new() { Events = new[] { InputEvent.Boost(false, false, true, false) } },
+        };
+        for (int i = 2; i < 30; i++) frames.Add(InputFrame.Empty);
+        for (int i = 0; i < 90; i++) frames.Add(new InputFrame { ReelIn = true });
+        return frames;
+    }
+
+    /// <summary>스크린샷 모드: 실제 시간 대신 프레임마다 정확히 1틱씩 진행 (결과가 항상 같게).</summary>
+    void UpdateCapture()
+    {
+        UpdateViewSize();
+        double dt = 1.0 / _state.Config.PhysicsHz;
+        long t = _state.Tick;
+        _state.Step(t < _demo!.Count ? _demo[(int)t] : InputFrame.Empty);
+        _state.UpdateEffects(dt);
+        _hud.Update(dt);
+        _cam.Update(dt, _state.Player.Pos, _state.Player.Vel, _state.Config);
+        if (_state.Tick >= _captureTick) _captureNow = true;
+    }
+
+    void SaveCapture()
+    {
+        int w = GraphicsDevice.PresentationParameters.BackBufferWidth, h = GraphicsDevice.PresentationParameters.BackBufferHeight;
+        var data = new Color[w * h];
+        GraphicsDevice.GetBackBufferData(data);
+        for (int i = 0; i < data.Length; i++) data[i].A = 255; // 백버퍼 알파가 PNG 투명도로 새지 않게
+        using var tex = new Texture2D(GraphicsDevice, w, h);
+        tex.SetData(data);
+        Directory.CreateDirectory(Path.GetDirectoryName(_capturePath!)!);
+        using (var fs = File.Create(_capturePath!)) tex.SaveAsPng(fs, w, h);
+        Console.WriteLine($"[capture] saved {_capturePath} ({w}x{h}, tick {_state.Tick})");
+        Exit();
+    }
+
     protected override void Update(GameTime gameTime)
     {
+        if (_demo != null) { UpdateCapture(); base.Update(gameTime); return; }
         double dt = gameTime.ElapsedGameTime.TotalSeconds;
         if (dt > 0.25) dt = 0.25;   // 프레임이 밀리면 최대 0.25초까지만 따라잡음
         if (dt < 0) dt = 0;
@@ -419,6 +475,7 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
         _menu.Draw(_d, _state.Config, W);
         _sb.End();
 
+        if (_captureNow) { _captureNow = false; SaveCapture(); }
         base.Draw(gameTime);
     }
 

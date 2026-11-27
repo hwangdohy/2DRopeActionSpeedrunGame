@@ -2,6 +2,18 @@
 
 `zero-g-rope-prototype-spec.md`대로 `index.html`의 물리·조작을 C#/FNA로 옮긴 그레이박스 프로토타입이다.
 
+## 스크린샷
+
+**게임** — 레벨 1에서 앵커에 로프를 걸고 감으면서 도는 장면 (주황 화살표 = 속도)
+
+![게임 화면](docs/images/game.png)
+
+**맵 에디터** — 레벨 2 편집 화면 (빨간 벽 = 즉사, 점선 원 = 앵커 로프 사거리)
+
+![맵 에디터 화면](docs/images/map-editor.png)
+
+> 스크린샷 다시 찍기: 게임은 `dotnet run --project src/ZeroGRope.Game -- --level level1 --capture docs/images/game.png --capture-tick 115` (정해진 입력을 재생하고 그 틱의 화면을 PNG로 저장한 뒤 종료), 에디터는 실행 중인 에디터 페이지를 캡처한다.
+
 ```
 ZeroGRope.sln
 ├─ src/ZeroGRope.Core/   순수 C# 물리·게임 로직 (FNA 참조 없음)

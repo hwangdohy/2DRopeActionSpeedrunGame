@@ -7,3 +7,6 @@ config.json
 lib/fnalibs/
 levels/.trash/
 levels/*.tmp
+.claude/
+.gitignore/
+.gitignore
