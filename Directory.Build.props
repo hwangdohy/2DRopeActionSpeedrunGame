@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- .NET 8 런타임이 없고 더 새 런타임만 있는 PC에서도 실행되도록 -->
+    <RollForward>LatestMajor</RollForward>
+  </PropertyGroup>
+</Project>

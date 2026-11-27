@@ -1,0 +1,19 @@
+{
+  "name": "3 - Stop",
+  "hint": "THE GOAL IS IN A ROOM OF DEATH WALLS. STOP (BOOST) OR TURN ON THE INNER ANCHOR.",
+  "bounds": { "x": 0, "y": 0, "w": 3000, "h": 1100 },
+  "borderGrapple": true,
+  "start": { "x": 200, "y": 650 },
+  "goal": { "x": 2470, "y": 370, "r": 30 },
+  "walls": [
+    { "x": 2360, "y": 260, "w": 380, "h": 40,  "mode": "death" },
+    { "x": 2700, "y": 300, "w": 40,  "h": 440, "mode": "death" },
+    { "x": 2360, "y": 700, "w": 340, "h": 40,  "mode": "death" },
+    { "x": 2360, "y": 300, "w": 40,  "h": 300, "mode": "death" }
+  ],
+  "anchors": [
+    { "x": 700, "y": 400 }, { "x": 1300, "y": 900 }, { "x": 1800, "y": 450 },
+    { "x": 2100, "y": 850 }, { "x": 2560, "y": 480 }
+  ],
+  "pickups": [ { "x": 1300, "y": 650 } ]
+}

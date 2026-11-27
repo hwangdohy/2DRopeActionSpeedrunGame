@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>ZeroGRope.Game</RootNamespace>
+    <AssemblyName>ZeroGRope</AssemblyName>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\lib\FNA\FNA.Core.csproj" />
+    <ProjectReference Include="..\ZeroGRope.Core\ZeroGRope.Core.csproj" />
+  </ItemGroup>
+  <!-- fnalibs(네이티브 SDL3/FNA3D/FAudio 등)를 실행 파일 옆에 복사 -->
+  <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
+    <None Include="..\..\lib\fnalibs\x64\*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <!-- D3D12 Agility SDK: exe 옆 D3D12 폴더에 둔다 (fnalibs README) -->
+    <None Include="..\..\lib\fnalibs\D3D12\**\*" Link="D3D12\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(OS)' != 'Windows_NT'">
+    <None Include="..\..\lib\fnalibs\lib64\*" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\levels\*.json" Link="levels\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

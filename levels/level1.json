@@ -1,0 +1,19 @@
+{
+  "name": "1 - Tutorial",
+  "hint": "NO BOOST NEEDED. REEL IN TO GET PULLED, LET GO TO FLY.",
+  "bounds": { "x": 0, "y": 0, "w": 3200, "h": 1000 },
+  "borderGrapple": true,
+  "start": { "x": 150, "y": 500 },
+  "goal": { "x": 3020, "y": 500, "r": 40 },
+  "walls": [
+    { "x": 950,  "y": 250, "w": 80, "h": 500, "grapple": true },
+    { "x": 1700, "y": 0,   "w": 60, "h": 350 },
+    { "x": 1700, "y": 650, "w": 60, "h": 350 },
+    { "x": 2400, "y": 300, "w": 60, "h": 400, "grapple": true }
+  ],
+  "anchors": [
+    { "x": 500, "y": 350 }, { "x": 1300, "y": 250 }, { "x": 1300, "y": 750 },
+    { "x": 2050, "y": 500 }, { "x": 2700, "y": 300 }, { "x": 2700, "y": 700 }
+  ],
+  "pickups": []
+}

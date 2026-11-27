@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zero-G Rope — 이동 프로토타입</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0a0c11; overflow: hidden;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: #dfe6f0; }
+  canvas { display: block; cursor: crosshair; }
+  #panel { position: fixed; top: 12px; right: 12px; width: 270px; display: none;
+    background: rgba(14,17,25,.94); border: 1px solid #283044; border-radius: 8px;
+    padding: 10px 14px 12px; font-size: 12px; }
+  #panel h3 { margin: 2px 0 8px; font-size: 12px; color: #8fa3c4; letter-spacing: .08em; }
+  #panel label { display: flex; justify-content: space-between; margin: 8px 0 2px; }
+  #panel label span:last-child { color: #ffd166; }
+  #panel input[type=range] { width: 100%; }
+  #panel select { width: 100%; background: #1a2030; color: #dfe6f0; border: 1px solid #333c52; padding: 2px; }
+  #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(5,7,11,.86); }
+  #overlay .box { max-width: 520px; padding: 28px 32px; border: 1px solid #283044; border-radius: 10px;
+    background: #0f131c; line-height: 1.7; font-size: 13px; }
+  #overlay h1 { margin: 0 0 6px; font-size: 20px; color: #fff; }
+  #overlay .warn { color: #ff8a80; margin-top: 12px; }
+  #overlay .go { margin-top: 18px; color: #7ee787; text-align: center; font-size: 15px; }
+  kbd { background: #1d2333; border: 1px solid #343d55; border-radius: 3px; padding: 0 5px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel"></div>
+<div id="overlay"><div class="box">
+  <h1>ZERO-G ROPE · 이동 프로토타입</h1>
+  중력 없음 · 마찰 없음 · 손 놓으면 영원히 날아감<br><br>
+  <kbd>좌클릭</kbd> 누르고 있기: 로프 걸기 (떼면 해제)<br>
+  <kbd>우클릭</kbd> 누르고 있기: 로프 감기 (빨라짐)<br>
+  <kbd>Ctrl</kbd> 누르고 있기: 로프 풀기 (느려짐)<br>
+  <kbd>WASD</kbd> + <kbd>Shift</kbd> 그 방향으로 부스트<br>
+  <kbd>R</kbd> 재시작 · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 레벨 · <kbd>F1</kbd> 디버그 · <kbd>F2</kbd> 튜닝
+  <div class="warn">⚠ Ctrl+W는 브라우저가 막지 못하게 되어 있어서, 로프 풀면서 위(W)로 부스트하면 탭이 닫힐 수 있음.</div>
+  <div class="go">클릭해서 시작</div>
+</div></div>
+
+<script>
+'use strict';
+
+// =====================================================================
+// CONFIG — 모든 튜닝 값
+// =====================================================================
+const CONFIG = {
+  physicsHz: 120,
+  substeps: 4,              // 물리 틱당 서브스텝 (스프링 안정성 + 터널링 방지)
+  playerWidth: 20,          // 사각형 충돌체 (회전 없음)
+  playerHeight: 28,
+  ropeMaxLength: 400,
+  ropeMinLength: 40,
+  ropeStiffness: 1.0,       // 1.0 = 강체 로프, 0에 가까울수록 고무줄 (최소 0.01)
+  ropeMaxSpringK: 400,      // 탄성 모드에서 stiffness 1.0에 대응하는 스프링 상수
+  ropeDamping: 0,           // 기본 0 (에너지 보존)
+  reelSpeed: 300,           // 감기/풀기 공통 속도 (250 → 300)
+  unreelKey: "Control",     // 로프 풀기 키
+  anchorHitRadius: 18,      // 앵커 조준 판정 반경
+  startBoosts: 2,
+  maxBoosts: 2,
+  boostPower: 450,
+  boostMode: "set",         // "set" = 관성 무시하고 그 방향으로 / "add" = 현재 속도에 더하기
+  pickupRespawnTime: 0,
+  wallMode: "bounce",       // "death" | "bounce" | "stick"
+  restitution: 0.9,
+  maxSpeed: 0,              // 0 = 제한 없음
+  outOfBoundsMargin: 600,
+  cameraZoomMin: 1.0,       // 정지 시 줌
+  cameraZoomMax: 0.5,       // 고속 시 줌
+  cameraZoomSpeedRef: 1200, // 이 속력에서 최대 줌아웃
+  cameraLookAhead: 0.35,    // 진행 방향으로 몇 초 앞을 볼지
+};
+const SKIN = 0.01;
+
+// =====================================================================
+// LEVELS — 손으로 고치기 쉽게 JSON 형태로
+//   walls: {x,y,w,h, mode?: "death"|"bounce"|"stick", grapple?: bool}
+// =====================================================================
+function border(b, t = 40, grapple = true) {
+  return [
+    { x: b.x - t, y: b.y - t, w: b.w + 2 * t, h: t, grapple },
+    { x: b.x - t, y: b.y + b.h, w: b.w + 2 * t, h: t, grapple },
+    { x: b.x - t, y: b.y, w: t, h: b.h, grapple },
+    { x: b.x + b.w, y: b.y, w: t, h: b.h, grapple },
+  ];
+}
+
+const LEVELS = [
+  (() => {
+    const bounds = { x: 0, y: 0, w: 3200, h: 1000 };
+    return {
+      name: "1 · 튜토리얼 직선",
+      hint: "부스트 없이 로프만으로 깰 수 있음. 감으면 끌려가고, 놓으면 그대로 날아감.",
+      bounds, start: { x: 150, y: 500 }, goal: { x: 3020, y: 500, r: 40 },
+      walls: [
+        ...border(bounds),
+        { x: 950, y: 250, w: 80, h: 500, grapple: true },
+        { x: 1700, y: 0, w: 60, h: 350 },
+        { x: 1700, y: 650, w: 60, h: 350 },
+        { x: 2400, y: 300, w: 60, h: 400, grapple: true },
+      ],
+      anchors: [
+        { x: 500, y: 350 }, { x: 1300, y: 250 }, { x: 1300, y: 750 },
+        { x: 2050, y: 500 }, { x: 2700, y: 300 }, { x: 2700, y: 700 },
+      ],
+      pickups: [],
+    };
+  })(),
+  (() => {
+    const bounds = { x: 0, y: 0, w: 3600, h: 1300 };
+    return {
+      name: "2 · 감기 가속",
+      hint: "빨간 벽은 즉사. 앵커를 감아서 속도를 올린 뒤 좁은 통로로 쏴라.",
+      bounds, start: { x: 200, y: 1100 }, goal: { x: 3300, y: 660, r: 40 },
+      walls: [
+        ...border(bounds),
+        { x: 1150, y: 0, w: 40, h: 560, mode: "death" },
+        { x: 1150, y: 760, w: 40, h: 540, mode: "death" },
+        { x: 1150, y: 560, w: 1700, h: 40, mode: "death" },
+        { x: 1150, y: 720, w: 1700, h: 40, mode: "death" },
+      ],
+      anchors: [
+        { x: 400, y: 700 }, { x: 800, y: 900 }, { x: 700, y: 300 },
+        { x: 3100, y: 300 }, { x: 3100, y: 1000 },
+      ],
+      pickups: [],
+    };
+  })(),
+  (() => {
+    const bounds = { x: 0, y: 0, w: 3000, h: 1100 };
+    return {
+      name: "3 · 멈추기",
+      hint: "골은 즉사 벽으로 둘러싸인 방 안. 멈추거나(부스트) 안쪽 앵커로 꺾어라.",
+      bounds, start: { x: 200, y: 650 }, goal: { x: 2470, y: 370, r: 30 },
+      walls: [
+        ...border(bounds),
+        { x: 2360, y: 260, w: 380, h: 40, mode: "death" },  // 천장
+        { x: 2700, y: 300, w: 40, h: 440, mode: "death" },  // 오른쪽
+        { x: 2360, y: 700, w: 340, h: 40, mode: "death" },  // 바닥
+        { x: 2360, y: 300, w: 40, h: 300, mode: "death" },  // 왼쪽 위 (아래 600~700이 입구)
+      ],
+      anchors: [
+        { x: 700, y: 400 }, { x: 1300, y: 900 }, { x: 1800, y: 450 },
+        { x: 2100, y: 850 }, { x: 2560, y: 480 },
+      ],
+      pickups: [{ x: 1300, y: 650 }],
+    };
+  })(),
+];
+
+// =====================================================================
+// STATE
+// =====================================================================
+const S = {
+  levelIndex: 0, level: null,
+  p: null, rope: null, pickups: [],
+  tick: 0, timerStartTick: -1, timerRunning: false, finished: false, finishTicks: 0,
+  best: null, fx: 0, fy: 0,
+  deathFlash: 0, boostFx: [], newRecord: false,
+};
+const input = { reelIn: false, reelOut: false, keys: {}, queue: [], mouseX: 0, mouseY: 0 };
+
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+function loadLevel(i, levelObj) {
+  if (levelObj) { S.level = levelObj; S.levelIndex = -1; }
+  else { S.levelIndex = i; S.level = LEVELS[i]; }
+  const L = S.level;
+  S.p = { x: L.start.x, y: L.start.y, vx: 0, vy: 0, boosts: CONFIG.startBoosts };
+  S.rope = null;
+  S.pickups = (L.pickups || []).map(pk => ({ x: pk.x, y: pk.y, active: true, respawnAt: 0 }));
+  S.tick = 0; S.timerStartTick = -1; S.timerRunning = false; S.finished = false; S.finishTicks = 0;
+  S.newRecord = false; S.boostFx = [];
+  input.queue.length = 0;
+  S.gen = (S.gen || 0) + 1;
+  S.best = loadBest();
+}
+
+function bestKey() { return "zgrope_best_" + S.levelIndex; }
+function loadBest() {
+  try { const v = localStorage.getItem(bestKey()); return v ? Number(v) : null; } catch (e) { return null; }
+}
+function saveBest(ticks) {
+  try { localStorage.setItem(bestKey(), String(ticks)); } catch (e) { /* 저장 실패해도 게임은 계속 */ }
+}
+
+// 외력 (다음 단계 중력 존/블랙홀용). 물리 틱마다 0으로 리셋됨.
+function applyForce(fx, fy) { S.fx += fx; S.fy += fy; }
+
+function startTimer() {
+  if (S.timerStartTick < 0 && !S.finished) { S.timerStartTick = S.tick; S.timerRunning = true; }
+}
+function elapsedTicks() {
+  if (S.finished) return S.finishTicks;
+  if (S.timerStartTick < 0) return 0;
+  return S.tick - S.timerStartTick;
+}
+
+function kill() {
+  // ASSUMPTION: 사망 = 레벨 처음부터 재시작 (타이머도 리셋). 스피드런 기준.
+  S.deathFlash = 0.25;
+  loadLevel(S.levelIndex, S.levelIndex < 0 ? S.level : undefined);
+}
+
+// =====================================================================
+// 충돌 (swept AABB)
+// =====================================================================
+function rayBox(x, y, dx, dy, minX, minY, maxX, maxY) {
+  let txE, txX, tyE, tyX;
+  if (dx === 0) { if (x <= minX || x >= maxX) return null; txE = -Infinity; txX = Infinity; }
+  else { const a = (minX - x) / dx, b = (maxX - x) / dx; txE = Math.min(a, b); txX = Math.max(a, b); }
+  if (dy === 0) { if (y <= minY || y >= maxY) return null; tyE = -Infinity; tyX = Infinity; }
+  else { const a = (minY - y) / dy, b = (maxY - y) / dy; tyE = Math.min(a, b); tyX = Math.max(a, b); }
+  const tE = Math.max(txE, tyE), tX = Math.min(txX, tyX);
+  if (tE > tX || tX <= 0) return null;
+  return { tE, tX, txE, tyE };
+}
+
+function sweep(x, y, dx, dy) {
+  const hw = CONFIG.playerWidth / 2, hh = CONFIG.playerHeight / 2;
+  let best = null;
+  for (const w of S.level.walls) {
+    const r = rayBox(x, y, dx, dy, w.x - hw, w.y - hh, w.x + w.w + hw, w.y + w.h + hh);
+    if (!r || r.tE < 0 || r.tE > 1) continue;
+    if (!best || r.tE < best.t) {
+      let nx = 0, ny = 0;
+      const diff = r.txE - r.tyE;
+      if (Math.abs(diff) < 1e-9) { nx = -Math.sign(dx); ny = -Math.sign(dy); } // 모서리 정면
+      else if (diff > 0) nx = -Math.sign(dx);
+      else ny = -Math.sign(dy);
+      best = { t: r.tE, nx, ny, wall: w };
+    }
+  }
+  return best;
+}
+
+function resolveOverlaps() {
+  const p = S.p, hw = CONFIG.playerWidth / 2, hh = CONFIG.playerHeight / 2;
+  for (const w of S.level.walls) {
+    const ox = Math.min(p.x + hw, w.x + w.w) - Math.max(p.x - hw, w.x);
+    const oy = Math.min(p.y + hh, w.y + w.h) - Math.max(p.y - hh, w.y);
+    if (ox > 0 && oy > 0) {
+      if ((w.mode || CONFIG.wallMode) === "death") { kill(); return false; }
+      if (ox < oy) p.x += (p.x < w.x + w.w / 2 ? -ox : ox) + (p.x < w.x + w.w / 2 ? -SKIN : SKIN);
+      else p.y += (p.y < w.y + w.h / 2 ? -oy : oy) + (p.y < w.y + w.h / 2 ? -SKIN : SKIN);
+    }
+  }
+  return true;
+}
+
+function moveAndCollide(tx, ty) {
+  const p = S.p;
+  if (!resolveOverlaps()) return false;
+  let dx = tx - p.x, dy = ty - p.y;
+  for (let iter = 0; iter < 4; iter++) {
+    if (dx === 0 && dy === 0) break;
+    const hit = sweep(p.x, p.y, dx, dy);
+    if (!hit) { p.x += dx; p.y += dy; return true; }
+    p.x += dx * hit.t + hit.nx * SKIN;
+    p.y += dy * hit.t + hit.ny * SKIN;
+    let rx = dx * (1 - hit.t), ry = dy * (1 - hit.t);
+    const mode = hit.wall.mode || CONFIG.wallMode;
+    if (mode === "death") { kill(); return false; }
+    if (mode === "stick") { p.vx = 0; p.vy = 0; return true; }
+    const e = CONFIG.restitution;
+    if (hit.nx !== 0) { if (p.vx * hit.nx < 0) p.vx = -p.vx * e; rx = -rx * e; }
+    if (hit.ny !== 0) { if (p.vy * hit.ny < 0) p.vy = -p.vy * e; ry = -ry * e; }
+    dx = rx; dy = ry;
+  }
+  return true;
+}
+
+// =====================================================================
+// 로프
+// =====================================================================
+function rayCircle(x, y, ux, uy, cx, cy, r) {
+  const ox = x - cx, oy = y - cy;
+  const b = ox * ux + oy * uy, c = ox * ox + oy * oy - r * r;
+  const disc = b * b - c;
+  if (disc < 0) return null;
+  const t = -b - Math.sqrt(disc);
+  return t >= 0 ? t : (c <= 0 ? 0 : null);
+}
+
+// ASSUMPTION: grapple이 아닌 벽은 로프를 막는다 (뒤에 있는 앵커에 못 건다).
+function castRope(aimX, aimY) {
+  const p = S.p;
+  let ux = aimX - p.x, uy = aimY - p.y;
+  const len = Math.hypot(ux, uy);
+  if (len < 1e-6) return null;
+  ux /= len; uy /= len;
+  const maxL = CONFIG.ropeMaxLength;
+  let best = null;
+  for (const a of S.level.anchors) {
+    const t = rayCircle(p.x, p.y, ux, uy, a.x, a.y, CONFIG.anchorHitRadius);
+    if (t !== null && t <= maxL && (!best || t < best.t)) best = { t, ok: true, x: a.x, y: a.y };
+  }
+  for (const w of S.level.walls) {
+    const r = rayBox(p.x, p.y, ux, uy, w.x, w.y, w.x + w.w, w.y + w.h);
+    if (!r || r.tE < 0 || r.tE > maxL) continue;
+    if (!best || r.tE < best.t) best = { t: r.tE, ok: !!w.grapple, x: p.x + ux * r.tE, y: p.y + uy * r.tE };
+  }
+  return { ux, uy, hit: best };
+}
+
+function releaseRope() { S.rope = null; }
+function fireRope(aimX, aimY) {
+  if (S.rope) return;
+  const c = castRope(aimX, aimY);
+  if (!c || !c.hit || !c.hit.ok) return;
+  const L = Math.hypot(S.p.x - c.hit.x, S.p.y - c.hit.y);
+  S.rope = { x: c.hit.x, y: c.hit.y, L };
+}
+
+// =====================================================================
+// 부스트
+// =====================================================================
+function doBoost(w, a, s, d) {
+  let dx = (d ? 1 : 0) - (a ? 1 : 0), dy = (s ? 1 : 0) - (w ? 1 : 0);
+  if (dx === 0 && dy === 0) return false;      // 방향 없음 → 소모 안 함
+  if (S.p.boosts <= 0) return false;
+  const n = Math.hypot(dx, dy); dx /= n; dy /= n;
+  if (CONFIG.boostMode === "set") { S.p.vx = dx * CONFIG.boostPower; S.p.vy = dy * CONFIG.boostPower; }
+  else { S.p.vx += dx * CONFIG.boostPower; S.p.vy += dy * CONFIG.boostPower; }
+  S.p.boosts--;
+  S.boostFx.push({ x: S.p.x, y: S.p.y, dx, dy, life: 0.35 });
+  return true;
+}
+
+// =====================================================================
+// 물리
+// =====================================================================
+function substep(h) {
+  const p = S.p, rope = S.rope;
+  const ax = S.fx, ay = S.fy; // 질량 = 1
+  let tx, ty;
+  if (rope) {
+    const reelDir = (input.reelIn ? 1 : 0) - (input.reelOut ? 1 : 0); // +1 = 감기
+    const oldL = rope.L;
+    if (reelDir !== 0) {
+      const lo = Math.min(oldL, CONFIG.ropeMinLength), hi = Math.max(oldL, CONFIG.ropeMaxLength);
+      rope.L = clamp(oldL - reelDir * CONFIG.reelSpeed * h, lo, hi);
+    }
+    const dx = p.x - rope.x, dy = p.y - rope.y, r = Math.hypot(dx, dy);
+    if (CONFIG.ropeStiffness >= 1) {
+      // ---- 강체 로프: 늘어나지 않음, 당기기만 함
+      p.vx += ax * h; p.vy += ay * h;
+      let done = false;
+      if (r > 1e-6) {
+        const nx = dx / r, ny = dy / r, tnx = -ny, tny = nx;
+        const vr = p.vx * nx + p.vy * ny, vt = p.vx * tnx + p.vy * tny;
+        if (r + vr * h >= rope.L - 1e-9) {
+          // 팽팽: 바깥쪽 속도 제거, 줄 길이 변화 속도를 반지름 속도로 사용
+          const L = rope.L;
+          const u = (L - oldL) / h;
+          const vt2 = vt * (r / L);             // 각운동량 보존 r·vt = L·vt'
+          const dth = vt2 * h / L;              // 원호를 따라 정확히 회전 (속력 드리프트 없음)
+          const c = Math.cos(dth), s = Math.sin(dth);
+          const nnx = nx * c - ny * s, nny = nx * s + ny * c;
+          tx = rope.x + nnx * L; ty = rope.y + nny * L;
+          p.vx = -nny * vt2 + nnx * u;
+          p.vy = nnx * vt2 + nny * u;
+          done = true;
+        }
+      }
+      if (!done) { tx = p.x + p.vx * h; ty = p.y + p.vy * h; }
+    } else {
+      // ---- 탄성 로프: r > L일 때만 훅의 법칙
+      let fx = ax, fy = ay;
+      if (r > rope.L && r > 1e-6) {
+        const nx = dx / r, ny = dy / r;
+        const k = Math.max(0.01, CONFIG.ropeStiffness) * CONFIG.ropeMaxSpringK;
+        const ext = r - rope.L;
+        fx -= k * ext * nx; fy -= k * ext * ny;
+        if (CONFIG.ropeDamping > 0) {
+          const vr = p.vx * nx + p.vy * ny;
+          fx -= CONFIG.ropeDamping * vr * nx; fy -= CONFIG.ropeDamping * vr * ny;
+        }
+      }
+      p.vx += fx * h; p.vy += fy * h;   // 반암시적 오일러
+      tx = p.x + p.vx * h; ty = p.y + p.vy * h;
+    }
+  } else {
+    p.vx += ax * h; p.vy += ay * h;
+    tx = p.x + p.vx * h; ty = p.y + p.vy * h;
+  }
+  if (CONFIG.maxSpeed > 0) {
+    const sp = Math.hypot(p.vx, p.vy);
+    if (sp > CONFIG.maxSpeed) { p.vx *= CONFIG.maxSpeed / sp; p.vy *= CONFIG.maxSpeed / sp; }
+  }
+  return moveAndCollide(tx, ty);
+}
+
+function circleHitsPlayer(cx, cy, r) {
+  const p = S.p, hw = CONFIG.playerWidth / 2, hh = CONFIG.playerHeight / 2;
+  const qx = clamp(cx, p.x - hw, p.x + hw), qy = clamp(cy, p.y - hh, p.y + hh);
+  return (qx - cx) ** 2 + (qy - cy) ** 2 <= r * r;
+}
+
+function processQueue() {
+  const q = input.queue.splice(0);
+  for (const ev of q) {
+    if (S.finished && ev.type !== "restart" && ev.type !== "level") continue;
+    if (ev.type === "rope") { startTimer(); fireRope(ev.x, ev.y); }
+    else if (ev.type === "ropeRelease") { releaseRope(); }
+    else if (ev.type === "boost") { if (doBoost(ev.w, ev.a, ev.s, ev.d)) startTimer(); }
+    else if (ev.type === "restart") { loadLevel(S.levelIndex, S.levelIndex < 0 ? S.level : undefined); return; }
+    else if (ev.type === "level") { loadLevel(ev.i); return; }
+  }
+}
+
+function physicsTick() {
+  processQueue();
+  if (S.finished) { S.tick++; return; }
+  if ((input.reelIn || input.reelOut) && S.rope) startTimer();
+  const n = CONFIG.substeps, h = 1 / CONFIG.physicsHz / n;
+  const gen = S.gen;
+  for (let i = 0; i < n; i++) {
+    if (!substep(h) || S.gen !== gen) break;
+  }
+  S.fx = 0; S.fy = 0;
+  if (S.gen !== gen) return; // 사망으로 레벨이 리셋됨
+  S.tick++;
+  const p = S.p, L = S.level;
+  // 픽업
+  const now = S.tick / CONFIG.physicsHz;
+  for (const pk of S.pickups) {
+    if (!pk.active) {
+      if (CONFIG.pickupRespawnTime > 0 && now >= pk.respawnAt) pk.active = true;
+      continue;
+    }
+    // ASSUMPTION: 부스트가 꽉 차 있으면 픽업을 먹지 않고 남겨둔다.
+    if (p.boosts < CONFIG.maxBoosts && circleHitsPlayer(pk.x, pk.y, 14)) {
+      p.boosts++; pk.active = false; pk.respawnAt = now + CONFIG.pickupRespawnTime;
+    }
+  }
+  // 골
+  if (circleHitsPlayer(L.goal.x, L.goal.y, L.goal.r)) {
+    S.finished = true;
+    S.finishTicks = S.timerStartTick < 0 ? 0 : S.tick - S.timerStartTick;
+    if (S.best === null || S.finishTicks < S.best) { S.best = S.finishTicks; S.newRecord = true; saveBest(S.finishTicks); }
+  }
+  // 경계 밖
+  const m = CONFIG.outOfBoundsMargin, b = L.bounds;
+  if (p.x < b.x - m || p.y < b.y - m || p.x > b.x + b.w + m || p.y > b.y + b.h + m) kill();
+}
+
+// 디버그용 측정값
+function ropeInfo() {
+  const p = S.p, r = S.rope;
+  if (!r) return null;
+  const dx = p.x - r.x, dy = p.y - r.y, dist = Math.hypot(dx, dy);
+  const elastic = CONFIG.ropeStiffness < 1;
+  const k = Math.max(0.01, CONFIG.ropeStiffness) * CONFIG.ropeMaxSpringK;
+  const ext = Math.max(0, dist - r.L);
+  return {
+    dist, L: r.L, taut: dist >= r.L - 0.5,
+    angMom: dx * p.vy - dy * p.vx,
+    elasticE: elastic ? 0.5 * k * ext * ext : 0,
+  };
+}
+function totalEnergy() {
+  const p = S.p, ri = ropeInfo();
+  return 0.5 * (p.vx * p.vx + p.vy * p.vy) + (ri ? ri.elasticE : 0);
+}
+
+// 테스트용 노출
+if (typeof globalThis !== "undefined") {
+  globalThis.__ZG = { CONFIG, LEVELS, S, input, loadLevel, physicsTick, substep, doBoost,
+    fireRope, releaseRope, castRope, applyForce, ropeInfo, totalEnergy };
+}
+
+// =====================================================================
+// 브라우저 부분 (입력 / 카메라 / 렌더링 / UI)
+// =====================================================================
+if (typeof document !== "undefined" && document.getElementById("c")) (function browser() {
+  const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+  let W = 0, H = 0, DPR = 1;
+  function resize() {
+    DPR = window.devicePixelRatio || 1;
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = W * DPR; cv.height = H * DPR; cv.style.width = W + "px"; cv.style.height = H + "px";
+  }
+  window.addEventListener("resize", resize); resize();
+
+  const cam = { x: 0, y: 0, zoom: 1 };
+  let showDebug = false, started = false, ropeHeld = false;
+
+  function baseScale() { return Math.min(W / 1600, H / 900) * 1.0; }
+  function scale() { return baseScale() * cam.zoom; }
+  function toWorld(sx, sy) { const s = scale(); return { x: cam.x + (sx - W / 2) / s, y: cam.y + (sy - H / 2) / s }; }
+
+  // ---- 입력
+  const isUnreel = e => e.key === CONFIG.unreelKey || e.code === CONFIG.unreelKey ||
+    (CONFIG.unreelKey === "Control" && (e.code === "ControlLeft" || e.code === "ControlRight"));
+
+  window.addEventListener("keydown", e => {
+    if (e.ctrlKey || e.metaKey || ["F1", "F2", "Space", "Tab"].includes(e.code)) e.preventDefault();
+    if (!started) return;
+    if (e.repeat) return;
+    input.keys[e.code] = true;
+    if (isUnreel(e)) input.reelOut = true;
+    const k = input.keys;
+    if (e.code === "ShiftLeft" || e.code === "ShiftRight") {
+      input.queue.push({ type: "boost", w: !!k.KeyW, a: !!k.KeyA, s: !!k.KeyS, d: !!k.KeyD });
+    }
+    if (e.code === "KeyR") input.queue.push({ type: "restart" });
+    if (e.code === "Digit1") input.queue.push({ type: "level", i: 0 });
+    if (e.code === "Digit2") input.queue.push({ type: "level", i: 1 });
+    if (e.code === "Digit3") input.queue.push({ type: "level", i: 2 });
+    if (e.code === "F1") showDebug = !showDebug;
+    if (e.code === "F2") togglePanel();
+  });
+  window.addEventListener("keyup", e => {
+    input.keys[e.code] = false;
+    if (isUnreel(e)) input.reelOut = false;
+  });
+  window.addEventListener("blur", () => {
+    input.keys = {}; input.reelIn = false; input.reelOut = false;
+    if (ropeHeld) { ropeHeld = false; input.queue.push({ type: "ropeRelease" }); }
+  });
+
+  cv.addEventListener("contextmenu", e => e.preventDefault());
+  cv.addEventListener("mousemove", e => { input.mouseX = e.clientX; input.mouseY = e.clientY; });
+  cv.addEventListener("mousedown", e => {
+    if (!started) return;
+    input.mouseX = e.clientX; input.mouseY = e.clientY;
+    // Mac에서 Ctrl+클릭은 우클릭으로 들어오므로 button 기준으로만 판단
+    if (e.button === 0 && !e.ctrlKey) {
+      const w = toWorld(e.clientX, e.clientY);
+      input.queue.push({ type: "rope", x: w.x, y: w.y });
+      ropeHeld = true;
+    } else if (e.button === 2 || (e.button === 0 && e.ctrlKey)) {
+      input.reelIn = true;
+    }
+  });
+  window.addEventListener("mouseup", e => {
+    if (e.button === 2 || e.button === 0) input.reelIn = false;
+    if (e.button === 0 && ropeHeld) { ropeHeld = false; input.queue.push({ type: "ropeRelease" }); }
+  });
+
+  document.getElementById("overlay").addEventListener("click", () => {
+    document.getElementById("overlay").style.display = "none";
+    started = true; window.focus();
+  });
+
+  // ---- 튜닝 패널
+  const panel = document.getElementById("panel");
+  const sliders = [
+    { key: "ropeStiffness", label: "ropeStiffness", min: 0.01, max: 1, log: true },
+    { key: "boostPower", label: "boostPower", min: 50, max: 1500, step: 10 },
+    { key: "reelSpeed", label: "reelSpeed", min: 20, max: 1000, step: 10 },
+    { key: "ropeMaxLength", label: "ropeMaxLength", min: 100, max: 1200, step: 10 },
+    { key: "restitution", label: "restitution", min: 0, max: 1, step: 0.01 },
+    { key: "maxSpeed", label: "maxSpeed (0=무제한)", min: 0, max: 4000, step: 50 },
+  ];
+  function buildPanel() {
+    panel.innerHTML = "<h3>TUNING (F2)</h3>";
+    for (const sl of sliders) {
+      const lab = document.createElement("label");
+      const val = document.createElement("span");
+      lab.innerHTML = `<span>${sl.label}</span>`; lab.appendChild(val);
+      const inp = document.createElement("input"); inp.type = "range";
+      if (sl.log) {
+        inp.min = 0; inp.max = 1000; inp.step = 1;
+        const lmin = Math.log(sl.min), lmax = Math.log(sl.max);
+        inp.value = Math.round((Math.log(CONFIG[sl.key]) - lmin) / (lmax - lmin) * 1000);
+        const upd = () => { CONFIG[sl.key] = Math.exp(lmin + (lmax - lmin) * inp.value / 1000);
+          if (inp.value >= 1000) CONFIG[sl.key] = 1;
+          val.textContent = CONFIG[sl.key] >= 1 ? "1.00 (강체)" : CONFIG[sl.key].toFixed(3); };
+        inp.oninput = upd; upd();
+      } else {
+        inp.min = sl.min; inp.max = sl.max; inp.step = sl.step; inp.value = CONFIG[sl.key];
+        const upd = () => { CONFIG[sl.key] = Number(inp.value); val.textContent = String(CONFIG[sl.key]); };
+        inp.oninput = upd; upd();
+      }
+      panel.appendChild(lab); panel.appendChild(inp);
+    }
+    for (const [key, opts] of [["boostMode", ["add", "set"]], ["wallMode", ["bounce", "death", "stick"]]]) {
+      const lab = document.createElement("label"); lab.innerHTML = `<span>${key}</span><span></span>`;
+      const sel = document.createElement("select");
+      for (const o of opts) { const op = document.createElement("option"); op.value = o; op.textContent = o; sel.appendChild(op); }
+      sel.value = CONFIG[key]; sel.onchange = () => { CONFIG[key] = sel.value; sel.blur(); };
+      panel.appendChild(lab); panel.appendChild(sel);
+    }
+    panel.querySelectorAll("input").forEach(i => i.addEventListener("change", () => i.blur()));
+  }
+  function togglePanel() { panel.style.display = panel.style.display === "block" ? "none" : "block"; }
+  buildPanel();
+
+  // ---- 루프
+  loadLevel(0);
+  cam.x = S.p.x; cam.y = S.p.y;
+  let acc = 0, last = performance.now(), fps = 60, fpsAcc = 0, fpsN = 0, stepsLastSec = 0, stepCount = 0, secAcc = 0;
+
+  function frame(now) {
+    let dt = (now - last) / 1000; last = now;
+    if (dt > 0.25) dt = 0.25;
+    fpsAcc += dt; fpsN++; secAcc += dt;
+    if (fpsAcc > 0.5) { fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0; }
+    if (secAcc >= 1) { stepsLastSec = stepCount; stepCount = 0; secAcc = 0; }
+    if (started) {
+      acc += dt;
+      const step = 1 / CONFIG.physicsHz;
+      while (acc >= step) { physicsTick(); acc -= step; stepCount++; }
+    }
+    if (S.deathFlash > 0) S.deathFlash -= dt;
+    for (const f of S.boostFx) f.life -= dt;
+    S.boostFx = S.boostFx.filter(f => f.life > 0);
+    updateCamera(dt);
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  function updateCamera(dt) {
+    const p = S.p, sp = Math.hypot(p.vx, p.vy);
+    let lx = p.vx * CONFIG.cameraLookAhead, ly = p.vy * CONFIG.cameraLookAhead;
+    const ll = Math.hypot(lx, ly), lmax = 450;
+    if (ll > lmax) { lx *= lmax / ll; ly *= lmax / ll; }
+    const k = 1 - Math.exp(-dt * 6);
+    cam.x += (p.x + lx - cam.x) * k; cam.y += (p.y + ly - cam.y) * k;
+    const tz = CONFIG.cameraZoomMin + (CONFIG.cameraZoomMax - CONFIG.cameraZoomMin) * clamp(sp / CONFIG.cameraZoomSpeedRef, 0, 1);
+    cam.zoom += (tz - cam.zoom) * (1 - Math.exp(-dt * 2.5));
+  }
+
+  function fmt(ticks) {
+    if (ticks === null || ticks === undefined) return "--:--.---";
+    const t = ticks / CONFIG.physicsHz;
+    const m = Math.floor(t / 60), s = t - m * 60;
+    return String(m).padStart(2, "0") + ":" + s.toFixed(3).padStart(6, "0");
+  }
+
+  function render() {
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.fillStyle = "#0a0c11"; ctx.fillRect(0, 0, W, H);
+    const s = scale();
+    ctx.setTransform(DPR * s, 0, 0, DPR * s, DPR * (W / 2 - cam.x * s), DPR * (H / 2 - cam.y * s));
+    const L = S.level, p = S.p;
+
+    // 그리드
+    const tl = toWorld(0, 0), br = toWorld(W, H), g = 100;
+    ctx.strokeStyle = "rgba(120,140,180,0.07)"; ctx.lineWidth = 1 / s;
+    ctx.beginPath();
+    for (let x = Math.floor(tl.x / g) * g; x < br.x; x += g) { ctx.moveTo(x, tl.y); ctx.lineTo(x, br.y); }
+    for (let y = Math.floor(tl.y / g) * g; y < br.y; y += g) { ctx.moveTo(tl.x, y); ctx.lineTo(br.x, y); }
+    ctx.stroke();
+
+    // 벽
+    for (const w of L.walls) {
+      const mode = w.mode || CONFIG.wallMode;
+      ctx.fillStyle = mode === "death" ? "#7a1f2b" : mode === "stick" ? "#1f3f7a" : "#2b3142";
+      ctx.fillRect(w.x, w.y, w.w, w.h);
+      if (w.grapple) { ctx.strokeStyle = "#9ad1ff"; ctx.lineWidth = 2 / s; ctx.strokeRect(w.x, w.y, w.w, w.h); }
+      if (mode === "death") { ctx.strokeStyle = "#ff5c6c"; ctx.lineWidth = 1.5 / s; ctx.strokeRect(w.x, w.y, w.w, w.h); }
+    }
+    // 골
+    ctx.fillStyle = "rgba(126,231,135,0.18)"; ctx.strokeStyle = "#7ee787"; ctx.lineWidth = 3 / s;
+    ctx.beginPath(); ctx.arc(L.goal.x, L.goal.y, L.goal.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // 앵커
+    for (const a of L.anchors) {
+      ctx.fillStyle = "#ffd166"; ctx.beginPath(); ctx.arc(a.x, a.y, 8, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "rgba(255,209,102,0.35)"; ctx.lineWidth = 1.5 / s;
+      ctx.beginPath(); ctx.arc(a.x, a.y, CONFIG.anchorHitRadius, 0, Math.PI * 2); ctx.stroke();
+    }
+    // 픽업
+    for (const pk of S.pickups) {
+      if (!pk.active) continue;
+      ctx.fillStyle = "#4dd9ff";
+      ctx.beginPath(); ctx.moveTo(pk.x, pk.y - 14); ctx.lineTo(pk.x + 11, pk.y); ctx.lineTo(pk.x, pk.y + 14); ctx.lineTo(pk.x - 11, pk.y); ctx.closePath(); ctx.fill();
+    }
+
+    // 조준선
+    const mw = toWorld(input.mouseX, input.mouseY);
+    if (!S.rope && started) {
+      const c = castRope(mw.x, mw.y);
+      if (c) {
+        const len = c.hit ? c.hit.t : CONFIG.ropeMaxLength;
+        ctx.setLineDash([8 / s, 8 / s]);
+        ctx.strokeStyle = c.hit && c.hit.ok ? "rgba(255,209,102,0.9)" : "rgba(200,210,230,0.25)";
+        ctx.lineWidth = 1.5 / s;
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + c.ux * len, p.y + c.uy * len); ctx.stroke();
+        ctx.setLineDash([]);
+        if (c.hit && c.hit.ok) {
+          ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 2.5 / s;
+          ctx.beginPath(); ctx.arc(c.hit.x, c.hit.y, 12, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+    }
+    // 로프
+    if (S.rope) {
+      const ri = ropeInfo();
+      ctx.strokeStyle = ri.taut ? "#ffe6a3" : "rgba(255,230,163,0.35)";
+      ctx.lineWidth = (ri.taut ? 2.5 : 1.5) / s;
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(S.rope.x, S.rope.y); ctx.stroke();
+      if (CONFIG.ropeStiffness < 1 || showDebug) {
+        ctx.strokeStyle = "rgba(255,230,163,0.12)"; ctx.lineWidth = 1 / s;
+        ctx.beginPath(); ctx.arc(S.rope.x, S.rope.y, S.rope.L, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+    // 부스트 이펙트
+    for (const f of S.boostFx) {
+      const a = f.life / 0.35;
+      ctx.strokeStyle = `rgba(77,217,255,${a})`; ctx.lineWidth = 4 / s;
+      ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x - f.dx * 70 * (1.4 - a), f.y - f.dy * 70 * (1.4 - a)); ctx.stroke();
+    }
+    // 플레이어 (충돌체와 동일한 사각형)
+    const hw = CONFIG.playerWidth / 2, hh = CONFIG.playerHeight / 2;
+    ctx.fillStyle = "#f4f7fb"; ctx.fillRect(p.x - hw, p.y - hh, hw * 2, hh * 2);
+    // 속도 벡터
+    {
+      const sc = 0.15;
+      ctx.strokeStyle = "#ff9f43"; ctx.lineWidth = 2 / s;
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + p.vx * sc, p.y + p.vy * sc); ctx.stroke();
+    }
+
+    // ---------- HUD
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    // 부스트
+    ctx.font = "bold 46px ui-monospace, Menlo, monospace"; ctx.textBaseline = "top";
+    ctx.fillStyle = p.boosts > 0 ? "#4dd9ff" : "#4a5468";
+    ctx.fillText("◆".repeat(p.boosts) + "◇".repeat(Math.max(0, CONFIG.maxBoosts - p.boosts)), 20, 16);
+    ctx.font = "12px ui-monospace, Menlo, monospace"; ctx.fillStyle = "#8fa3c4";
+    ctx.fillText("BOOST " + p.boosts + "/" + CONFIG.maxBoosts, 22, 68);
+    // 타이머
+    ctx.textAlign = "center";
+    ctx.font = "bold 30px ui-monospace, Menlo, monospace"; ctx.fillStyle = S.finished ? "#7ee787" : "#ffffff";
+    ctx.fillText(fmt(elapsedTicks()), W / 2, 16);
+    ctx.font = "12px ui-monospace, Menlo, monospace"; ctx.fillStyle = "#8fa3c4";
+    ctx.fillText("BEST " + fmt(S.best) + "   ·   " + L.name, W / 2, 52);
+    ctx.fillStyle = "#5d6b85"; ctx.fillText(L.hint || "", W / 2, 70);
+    ctx.textAlign = "left";
+    // 조작 안내
+    const lines = ["좌클릭 홀드 로프 · 우클릭 감기 · Ctrl 풀기 · WASD+Shift 부스트",
+      "R 재시작 · 1/2/3 레벨 · F1 디버그 · F2 튜닝   (Ctrl+W는 탭이 닫힐 수 있음)"];
+    ctx.fillStyle = "#5d6b85";
+    lines.forEach((t, i) => ctx.fillText(t, 20, H - 40 + i * 17));
+    // 골 도달
+    if (S.finished) {
+      ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(5,7,11,0.7)"; ctx.fillRect(W / 2 - 220, H / 2 - 60, 440, 120);
+      ctx.font = "bold 34px ui-monospace, Menlo, monospace"; ctx.fillStyle = "#7ee787";
+      ctx.fillText(fmt(S.finishTicks), W / 2, H / 2 - 40);
+      ctx.font = "14px ui-monospace, Menlo, monospace"; ctx.fillStyle = S.newRecord ? "#ffd166" : "#c7d2e6";
+      ctx.fillText(S.newRecord ? "NEW BEST!  ·  R로 재시작" : "R로 재시작  ·  1/2/3 레벨 선택", W / 2, H / 2 + 14);
+      ctx.textAlign = "left";
+    }
+    // 사망 플래시
+    if (S.deathFlash > 0) { ctx.fillStyle = `rgba(255,60,80,${S.deathFlash * 1.2})`; ctx.fillRect(0, 0, W, H); }
+    // 디버그
+    if (showDebug) {
+      const ri = ropeInfo(), sp = Math.hypot(p.vx, p.vy);
+      const dl = [
+        "speed     " + sp.toFixed(2),
+        "vel       (" + p.vx.toFixed(1) + ", " + p.vy.toFixed(1) + ")",
+        "rope      " + (ri ? (ri.taut ? "TAUT" : "slack") + "  L=" + ri.L.toFixed(1) + "  dist=" + ri.dist.toFixed(1) : "-"),
+        "angMom    " + (ri ? ri.angMom.toFixed(1) : "-"),
+        "energy    " + totalEnergy().toFixed(1),
+        "stiffness " + (CONFIG.ropeStiffness >= 1 ? "rigid" : CONFIG.ropeStiffness.toFixed(3)),
+        "fps " + fps.toFixed(0) + "   physics steps/s " + stepsLastSec,
+      ];
+      ctx.fillStyle = "rgba(5,7,11,0.75)"; ctx.fillRect(14, 92, 330, dl.length * 17 + 14);
+      ctx.fillStyle = "#c7d2e6"; dl.forEach((t, i) => ctx.fillText(t, 22, 100 + i * 17));
+    }
+  }
+
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
