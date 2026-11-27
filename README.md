@@ -7,6 +7,7 @@ ZeroGRope.sln
 ├─ src/ZeroGRope.Core/   순수 C# 물리·게임 로직 (FNA 참조 없음)
 ├─ src/ZeroGRope.Game/   FNA: 입력, 카메라, 렌더링, HUD, 튜닝 메뉴 (+ BitmapFont.cs 내장 폰트)
 ├─ tests/ZeroGRope.Tests xUnit (Core만 참조)
+├─ tools/ZeroGRope.MapEditor  로컬 웹 맵 에디터 (http://localhost:5180)
 ├─ levels/level1~3.json  런타임 로드 (F5로 다시 읽기)
 └─ lib/FNA               FNA git 서브모듈 / lib/fnalibs 네이티브 라이브러리 (직접 받아야 함)
 ```
@@ -48,6 +49,23 @@ dotnet run --project src/ZeroGRope.Game
 dotnet test ZeroGRope.sln
 ```
 
+### 맵 에디터
+```powershell
+dotnet run --project tools/ZeroGRope.MapEditor
+```
+실행하면 브라우저에서 http://localhost:5180 이 열린다 (이 PC에서만 접속 가능). 종료는 터미널에서 Ctrl+C.
+- **맵 열기/고치기:** 위쪽 목록에서 `levels/*.json`을 고른다. 새 맵, 다른 이름으로 저장, 삭제도 된다. 삭제한 파일은 지워지지 않고 `levels/.trash/`로 옮겨진다.
+- **도구:** 선택/이동(V), 벽(W, 드래그), 앵커(A), 부스트 픽업(P), 시작 위치(S), 골(G), 지우개(E). 벽을 선택하면 손잡이로 크기를 바꿀 수 있고, 오른쪽 패널에서 숫자·grapple·벽 종류를 고친다.
+- **편집:** Ctrl+Z / Ctrl+Y 되돌리기, Ctrl+D 복제, Del 삭제, 방향키로 미세 이동, Ctrl+S 저장. 휠로 확대/축소하고 빈 곳을 드래그하면 화면이 움직인다.
+- **저장하면 바로 플레이:** 게임이 켜져 있으면 저장하는 순간 게임이 그 맵으로 바뀐다 (`levels/` 폴더 감시). **▶ 게임에서 플레이** 버튼은 저장한 뒤 게임이 꺼져 있으면 그 맵으로 게임을 실행한다.
+- 저장할 때 서버가 게임과 같은 로더(`LevelLoader.Validate`)로 검사하므로, 게임에서 못 읽는 맵은 저장되지 않는다.
+- 게임 화면 폰트는 영문만 있으므로 이름/힌트는 영어로 쓴다 (한글은 ?로 보임. 에디터가 경고해 줌).
+
+게임 쪽 레벨 키: **1~9** = 목록 순서, **[ / ]** = 이전/다음 맵, **F5** = 폴더 다시 읽기. 직접 실행할 때 `-- --level <파일이름>`을 붙이면 그 맵으로 시작한다.
+```powershell
+dotnet run --project src/ZeroGRope.Game -- --level level2
+```
+
 ### Windows 스마트 앱 컨트롤
 스마트 앱 컨트롤이 켜져 있으면 직접 빌드한(서명 없는) `ZeroGRope.exe`/`ZeroGRope.dll`이 차단되어 게임이 실행되지 않는다 ("애플리케이션 제어 정책에서 이 파일을 차단했습니다"). `dotnet test`는 이 상태에서도 돌아간다. 게임을 실행하려면 스마트 앱 컨트롤이 꺼진 PC에서 돌리거나, 신뢰받는 인증서로 코드 서명을 해야 한다.
 
@@ -67,7 +85,7 @@ dotnet test ZeroGRope.sln
 |---|---|
 | `Core/GameState.cs` Kill | 사망하면 레벨 처음부터 재시작하고 타이머도 리셋 (index.html과 같음) |
 | `Core/GameState.cs` Step | 부스트가 꽉 차 있으면 픽업을 먹지 않고 남겨둠 |
-| `Core/GameState.cs` BestKey | best.json 키는 `level1`, `level2`… 목록에 없는 레벨은 `custom:이름` |
+| `Core/GameState.cs` BestKey | best.json 키는 레벨 파일 이름 (`level1`, `my-map`…). 파일이 없는 레벨은 목록 순서/이름 |
 | `Core/GameState.cs` DoBoost | 같은 방향 부스트: 결과 속력은 최소 boostPower이고, 방향은 부스트 방향으로 맞춘다. add 모드에는 적용하지 않는다 |
 | `Core/Physics.cs` CastRope | grapple이 아닌 벽은 로프를 막는다 |
 | `Core/Config.cs` PickupRadius | 픽업 판정 반경은 index.html의 하드코딩 값 14 |

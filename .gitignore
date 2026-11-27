@@ -5,3 +5,5 @@ obj/
 TestResults/
 config.json
 lib/fnalibs/
+levels/.trash/
+levels/*.tmp

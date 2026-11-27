@@ -12,7 +12,7 @@ public sealed class Hud
     static readonly string[] Controls =
     {
         "LMB HOLD: ROPE   RMB HOLD: REEL IN   CTRL HOLD: REEL OUT   WASD+SHIFT: BOOST",
-        "R: RESTART   1/2/3: LEVEL   F1: DEBUG   F2: TUNING   F3: SAVE CONFIG   F5: RELOAD LEVEL   ESC: QUIT",
+        "R: RESTART   1-9 / [ ]: LEVEL   F1: DEBUG   F2: TUNING   F3: SAVE CONFIG   F5: RELOAD LEVELS   ESC: QUIT",
     };
 
     string _msg = "";
@@ -55,7 +55,8 @@ public sealed class Hud
 
         // ---- 타이머 (상단 가운데)
         d.TextCentered(FormatTicks(s.ElapsedTicks, cfg.PhysicsHz), W / 2f, 16, 4, s.Finished ? Draw2D.Hex("#7EE787") : Color.White);
-        d.TextCentered($"BEST {FormatTicks(s.Best, cfg.PhysicsHz)}   ·   {s.Level.Name}", W / 2f, 52, 2, Draw2D.Hex("#8FA3C4"));
+        string lvlNo = s.LevelIndex >= 0 ? $"[{s.LevelIndex + 1}/{s.Levels.Count}] " : "";
+        d.TextCentered($"BEST {FormatTicks(s.Best, cfg.PhysicsHz)}   ·   {lvlNo}{s.Level.Name}", W / 2f, 52, 2, Draw2D.Hex("#8FA3C4"));
         d.TextCentered(s.Level.Hint ?? "", W / 2f, 74, 1.5f, Draw2D.Hex("#5D6B85"));
 
         // ---- 조작 안내 (좌하단)
@@ -74,7 +75,7 @@ public sealed class Hud
         {
             d.Rect(W / 2f - 260, H / 2f - 60, 520, 120, Draw2D.Rgba(5, 7, 11, 0.7f));
             d.TextCentered(FormatTicks(s.FinishTicks, cfg.PhysicsHz), W / 2f, H / 2f - 40, 5, Draw2D.Hex("#7EE787"));
-            d.TextCentered(s.NewRecord ? "NEW BEST!  ·  R TO RESTART" : "R TO RESTART  ·  1/2/3 SELECT LEVEL",
+            d.TextCentered(s.NewRecord ? "NEW BEST!  ·  R TO RESTART" : "R TO RESTART  ·  ] NEXT LEVEL",
                 W / 2f, H / 2f + 14, 2, s.NewRecord ? Draw2D.Hex("#FFD166") : Draw2D.Hex("#C7D2E6"));
         }
 

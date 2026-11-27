@@ -1,0 +1,934 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zero-G Rope 맵 에디터</title>
+<style>
+  :root {
+    --bg: #0a0c11; --panel: #0f131c; --panel2: #141a26; --line: #283044; --line2: #343d55;
+    --text: #dfe6f0; --dim: #8fa3c4; --dimmer: #5d6b85; --accent: #ffd166; --ok: #7ee787; --err: #ff8a80;
+    --cyan: #4dd9ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
+    font: 13px/1.45 system-ui, "Segoe UI", "Malgun Gothic", sans-serif; }
+  button, select, input, textarea { font: inherit; color: var(--text); }
+  button { background: #1a2131; border: 1px solid var(--line2); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  button:hover { border-color: #4a5677; background: #20283b; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: #23324d; border-color: #3d5a8c; }
+  button.play { background: #1d3a26; border-color: #3f7a4f; color: #bff5c6; }
+  button.danger:hover { border-color: #a33b47; background: #3a1d22; }
+  select, input[type=text], input[type=number], textarea {
+    background: #121826; border: 1px solid var(--line2); border-radius: 5px; padding: 4px 6px; }
+  input[type=number] { width: 100%; }
+  textarea { width: 100%; resize: vertical; min-height: 44px; }
+
+  #app { display: grid; grid-template-rows: auto 1fr auto; grid-template-columns: 196px 1fr 280px; height: 100%; }
+  header { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; padding: 8px 10px;
+    background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .brand { font-weight: 700; letter-spacing: .08em; color: var(--dim); margin-right: 6px; font-size: 12px; }
+  .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+  #levelSel { min-width: 230px; }
+  #status { margin-left: auto; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46vw; }
+  #status.ok { color: var(--ok); } #status.err { color: var(--err); }
+  .dirty-dot { color: var(--accent); }
+
+  aside { background: var(--panel); overflow-y: auto; padding: 10px; }
+  #tools { border-right: 1px solid var(--line); }
+  #props { border-left: 1px solid var(--line); }
+  h3 { margin: 4px 0 8px; font-size: 11px; letter-spacing: .1em; color: var(--dim); font-weight: 600; text-transform: uppercase; }
+  section + section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+
+  .tool { display: flex; width: 100%; justify-content: space-between; margin-bottom: 4px; text-align: left; }
+  .tool kbd { color: var(--dimmer); }
+  .tool.active { background: #2a3550; border-color: #5a73a8; color: #fff; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+  .row label { flex: 1; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px 8px; }
+  .field { display: flex; flex-direction: column; gap: 2px; }
+  .field > span { color: var(--dimmer); font-size: 11px; }
+  .check { display: flex; gap: 6px; align-items: center; margin: 6px 0; cursor: pointer; }
+  .muted { color: var(--dimmer); font-size: 12px; }
+  .help { color: var(--dimmer); font-size: 12px; line-height: 1.7; }
+  .help kbd, .muted kbd { background: #1d2333; border: 1px solid var(--line2); border-radius: 3px; padding: 0 4px; color: var(--dim); font-size: 11px; }
+  .warn { color: #ffb86b; font-size: 12px; margin: 4px 0; }
+  .warn.bad { color: var(--err); }
+  .okmsg { color: var(--ok); font-size: 12px; }
+  .btnrow { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+
+  #stage { position: relative; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+  footer { grid-column: 1 / -1; display: flex; gap: 18px; padding: 4px 10px; background: var(--panel);
+    border-top: 1px solid var(--line); color: var(--dimmer); font: 12px ui-monospace, Consolas, monospace; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <span class="brand">ZERO-G ROPE · 맵 에디터</span>
+    <select id="levelSel" title="levels 폴더의 맵"></select>
+    <button id="btnNew">새 맵</button>
+    <button id="btnSave" class="primary" title="Ctrl+S">저장</button>
+    <button id="btnSaveAs">다른 이름으로 저장</button>
+    <button id="btnDelete" class="danger">삭제</button>
+    <span class="sep"></span>
+    <button id="btnUndo" title="Ctrl+Z">↶ 되돌리기</button>
+    <button id="btnRedo" title="Ctrl+Y">↷ 다시</button>
+    <span class="sep"></span>
+    <button id="btnPlay" class="play" title="저장하고 게임에서 이 맵 열기">▶ 게임에서 플레이</button>
+    <span id="status"></span>
+  </header>
+
+  <aside id="tools">
+    <section>
+      <h3>도구</h3>
+      <button class="tool" data-tool="select">선택 / 이동 <kbd>V</kbd></button>
+      <button class="tool" data-tool="wall">벽 그리기 <kbd>W</kbd></button>
+      <button class="tool" data-tool="anchor">앵커 <kbd>A</kbd></button>
+      <button class="tool" data-tool="pickup">부스트 픽업 <kbd>P</kbd></button>
+      <button class="tool" data-tool="start">시작 위치 <kbd>S</kbd></button>
+      <button class="tool" data-tool="goal">골 <kbd>G</kbd></button>
+      <button class="tool" data-tool="erase">지우개 <kbd>E</kbd></button>
+    </section>
+    <section>
+      <h3>새 벽 설정</h3>
+      <label class="check"><input type="checkbox" id="brushGrapple"> 로프 걸림 (grapple)</label>
+      <div class="field"><span>벽 종류</span>
+        <select id="brushMode">
+          <option value="">기본 (게임 설정 따름)</option>
+          <option value="bounce">bounce 튕김</option>
+          <option value="death">death 즉사</option>
+          <option value="stick">stick 달라붙음</option>
+        </select>
+      </div>
+    </section>
+    <section>
+      <h3>보기</h3>
+      <div class="field"><span>스냅 (Alt 누르면 1px)</span>
+        <select id="snapSel">
+          <option>1</option><option>5</option><option selected>10</option><option>20</option><option>50</option><option>100</option>
+        </select>
+      </div>
+      <label class="check"><input type="checkbox" id="viewReach" checked> 앵커 로프 사거리</label>
+      <label class="check"><input type="checkbox" id="viewOob" checked> 경계 밖 사망선</label>
+      <div class="btnrow"><button id="btnFit" title="F">맵 전체 보기</button></div>
+    </section>
+    <section class="help">
+      <h3>조작</h3>
+      휠: 확대/축소<br>
+      빈 곳 드래그 / 우클릭·휠 드래그 / <kbd>Space</kbd>+드래그: 이동<br>
+      <kbd>Del</kbd> 삭제 · <kbd>Ctrl+D</kbd> 복제<br>
+      방향키: 선택 이동 (<kbd>Shift</kbd> ×10)<br>
+      <kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd> 되돌리기/다시<br>
+      <kbd>Ctrl+S</kbd> 저장 · <kbd>F</kbd> 전체 보기<br>
+      <kbd>Esc</kbd> 선택 해제<br><br>
+      저장하면 실행 중인 게임이 그 맵으로 바로 바뀝니다. 게임에서는 <kbd>[</kbd> <kbd>]</kbd> 로 맵을 넘깁니다.
+    </section>
+  </aside>
+
+  <div id="stage"><canvas id="cv"></canvas></div>
+
+  <aside id="props"></aside>
+
+  <footer>
+    <span id="fCoord">x –, y –</span>
+    <span id="fZoom">zoom –</span>
+    <span id="fTool"></span>
+    <span id="fCounts"></span>
+  </footer>
+</div>
+
+<script>
+'use strict';
+
+// =====================================================================
+// 상태
+// =====================================================================
+let cfg = { ropeMaxLength: 400, playerWidth: 20, playerHeight: 28, anchorHitRadius: 18, wallMode: 'bounce', outOfBoundsMargin: 600 };
+let levelList = [];       // [{file, name, error}]
+let file = null;          // 지금 편집 중인 파일 이름 (확장자 제외). null = 아직 저장 안 한 새 맵
+let L = null;             // 레벨 모델
+let savedJson = '';       // 마지막으로 저장/불러온 내용 (변경 감지용)
+let undoStack = [], redoStack = [];
+let sel = null;           // { kind: 'wall'|'anchor'|'pickup'|'start'|'goal'|'bounds', i }
+let tool = 'select';
+let snap = 10;
+const cam = { x: 0, y: 0, zoom: 0.5 };
+let W = 0, H = 0, DPR = 1;
+let mouse = { sx: 0, sy: 0, wx: 0, wy: 0, inside: false };
+let drag = null;
+let spaceDown = false, altDown = false;
+const BORDER = 40, HANDLE = 9;
+const FILE_RX = /^[A-Za-z0-9_-]{1,64}$/;
+
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+
+// =====================================================================
+// 모델: 정규화 / 직렬화 / 되돌리기
+// =====================================================================
+function num(v, d = 0) { const n = Number(v); return Number.isFinite(n) ? n : d; }
+
+function normalize(raw) {
+  const b = raw.bounds || {};
+  const bounds = { x: num(b.x), y: num(b.y), w: num(b.w, 1600), h: num(b.h, 900) };
+  const st = raw.start || { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 };
+  const g = raw.goal || { x: 0, y: 0, r: 40 };
+  return {
+    name: String(raw.name ?? ''), hint: String(raw.hint ?? ''),
+    bounds, borderGrapple: raw.borderGrapple !== false,
+    start: { x: num(st.x), y: num(st.y) },
+    goal: { x: num(g.x), y: num(g.y), r: num(g.r, 40) },
+    walls: (raw.walls || []).map(w => ({ x: num(w.x), y: num(w.y), w: num(w.w), h: num(w.h), grapple: !!w.grapple, mode: w.mode || null })),
+    anchors: (raw.anchors || []).map(a => ({ x: num(a.x), y: num(a.y) })),
+    pickups: (raw.pickups || []).map(a => ({ x: num(a.x), y: num(a.y) })),
+  };
+}
+
+/** 기존 levels/*.json 과 비슷한 모양으로 저장 (객체 하나당 한 줄). */
+function toJson(l) {
+  const o = obj => '{ ' + Object.entries(obj).map(([k, v]) => JSON.stringify(k) + ': ' + JSON.stringify(v)).join(', ') + ' }';
+  const arr = items => items.length ? '[\n' + items.map(x => '    ' + o(x)).join(',\n') + '\n  ]' : '[]';
+  const walls = l.walls.map(w => {
+    const r = { x: w.x, y: w.y, w: w.w, h: w.h };
+    if (w.grapple) r.grapple = true;
+    if (w.mode) r.mode = w.mode;
+    return r;
+  });
+  return '{\n' + [
+    `  "name": ${JSON.stringify(l.name)}`,
+    `  "hint": ${JSON.stringify(l.hint)}`,
+    `  "bounds": ${o(l.bounds)}`,
+    `  "borderGrapple": ${l.borderGrapple}`,
+    `  "start": ${o(l.start)}`,
+    `  "goal": ${o(l.goal)}`,
+    `  "walls": ${arr(walls)}`,
+    `  "anchors": ${arr(l.anchors)}`,
+    `  "pickups": ${arr(l.pickups)}`,
+  ].join(',\n') + '\n}\n';
+}
+
+function newTemplate() {
+  return normalize({
+    name: 'NEW LEVEL', hint: '',
+    bounds: { x: 0, y: 0, w: 3000, h: 1000 }, borderGrapple: true,
+    start: { x: 150, y: 500 }, goal: { x: 2800, y: 500, r: 40 },
+    walls: [], anchors: [{ x: 600, y: 350 }], pickups: [],
+  });
+}
+
+const isDirty = () => L && toJson(L) !== savedJson;
+const snapshot = () => JSON.stringify(L);
+function pushUndo(prev) { undoStack.push(prev); if (undoStack.length > 300) undoStack.shift(); redoStack.length = 0; }
+function mutate(fn) { const prev = snapshot(); fn(); if (snapshot() !== prev) pushUndo(prev); afterChange(); }
+function doUndo() { if (!undoStack.length) return; redoStack.push(snapshot()); L = JSON.parse(undoStack.pop()); fixSel(); afterChange(); }
+function doRedo() { if (!redoStack.length) return; undoStack.push(snapshot()); L = JSON.parse(redoStack.pop()); fixSel(); afterChange(); }
+
+function fixSel() {
+  if (!sel) return;
+  if ((sel.kind === 'wall' && !L.walls[sel.i]) || (sel.kind === 'anchor' && !L.anchors[sel.i]) ||
+      (sel.kind === 'pickup' && !L.pickups[sel.i])) sel = null;
+}
+
+function objRef(s) {
+  if (!s) return null;
+  switch (s.kind) {
+    case 'wall': return L.walls[s.i];
+    case 'anchor': return L.anchors[s.i];
+    case 'pickup': return L.pickups[s.i];
+    case 'start': return L.start;
+    case 'goal': return L.goal;
+    case 'bounds': return L.bounds;
+  }
+  return null;
+}
+const isRectSel = s => s && (s.kind === 'wall' || s.kind === 'bounds');
+
+// =====================================================================
+// 좌표 / 스냅
+// =====================================================================
+const w2s = (x, y) => [(x - cam.x) * cam.zoom + W / 2, (y - cam.y) * cam.zoom + H / 2];
+const s2w = (sx, sy) => [(sx - W / 2) / cam.zoom + cam.x, (sy - H / 2) / cam.zoom + cam.y];
+const snapV = v => { const s = altDown ? 1 : snap; return Math.round(v / s) * s; };
+
+function resize() {
+  const r = cv.parentElement.getBoundingClientRect();
+  DPR = window.devicePixelRatio || 1;
+  W = r.width; H = r.height;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  draw();
+}
+
+function fitView() {
+  if (!L) return;
+  const b = L.bounds, m = BORDER + 60;
+  cam.x = b.x + b.w / 2; cam.y = b.y + b.h / 2;
+  cam.zoom = Math.min(W / (b.w + 2 * m), H / (b.h + 2 * m));
+  if (!Number.isFinite(cam.zoom) || cam.zoom <= 0) cam.zoom = 0.5;
+  draw();
+}
+
+// =====================================================================
+// 히트 테스트
+// =====================================================================
+function inRect(px, py, r) { return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h; }
+
+function hitTest(px, py) {
+  const tol = 6 / cam.zoom;
+  const hw = cfg.playerWidth / 2, hh = cfg.playerHeight / 2;
+  if (Math.abs(px - L.start.x) <= hw + tol && Math.abs(py - L.start.y) <= hh + tol) return { kind: 'start' };
+  if (Math.hypot(px - L.goal.x, py - L.goal.y) <= L.goal.r + tol) return { kind: 'goal' };
+  for (let i = L.pickups.length - 1; i >= 0; i--)
+    if (Math.abs(px - L.pickups[i].x) / 11 + Math.abs(py - L.pickups[i].y) / 14 <= 1 + tol / 11) return { kind: 'pickup', i };
+  const ar = Math.max(cfg.anchorHitRadius, 10 / cam.zoom);
+  for (let i = L.anchors.length - 1; i >= 0; i--)
+    if (Math.hypot(px - L.anchors[i].x, py - L.anchors[i].y) <= ar) return { kind: 'anchor', i };
+  for (let i = L.walls.length - 1; i >= 0; i--)
+    if (inRect(px, py, L.walls[i])) return { kind: 'wall', i };
+  const b = L.bounds;
+  const outer = { x: b.x - BORDER, y: b.y - BORDER, w: b.w + 2 * BORDER, h: b.h + 2 * BORDER };
+  // 자동 테두리 벽(두께 40) 띠를 클릭하면 맵 경계 선택
+  if (inRect(px, py, outer) && !inRect(px, py, b)) return { kind: 'bounds' };
+  return null;
+}
+
+function handlesOf(r) {
+  const x1 = r.x, y1 = r.y, x2 = r.x + r.w, y2 = r.y + r.h, xm = (x1 + x2) / 2, ym = (y1 + y2) / 2;
+  return [['nw', x1, y1], ['n', xm, y1], ['ne', x2, y1], ['e', x2, ym], ['se', x2, y2], ['s', xm, y2], ['sw', x1, y2], ['w', x1, ym]];
+}
+/** 손잡이 크기(화면 px). 축소해서 사각형이 작게 보이면 손잡이도 줄여서 가운데를 잡으면 이동이 되게. */
+function handleSize(r) {
+  const sw = r.w * cam.zoom, sh = r.h * cam.zoom;
+  return Math.max(3, Math.min(HANDLE, Math.min(sw, sh) / 4));
+}
+function hitHandle(sx, sy) {
+  if (!isRectSel(sel)) return null;
+  const r = objRef(sel), hs = handleSize(r);
+  for (const [name, x, y] of handlesOf(r)) {
+    const [hx, hy] = w2s(x, y);
+    if (Math.abs(sx - hx) <= hs && Math.abs(sy - hy) <= hs) return name;
+  }
+  return null;
+}
+const HANDLE_CURSOR = { n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize' };
+
+// =====================================================================
+// 그리기
+// =====================================================================
+function draw() {
+  if (!W) return;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = '#0a0c11'; ctx.fillRect(0, 0, W, H);
+  if (!L) return;
+  const z = cam.zoom, px = 1 / z;
+  ctx.setTransform(DPR * z, 0, 0, DPR * z, DPR * (W / 2 - cam.x * z), DPR * (H / 2 - cam.y * z));
+  const b = L.bounds;
+  const [tlx, tly] = s2w(0, 0), [brx, bry] = s2w(W, H);
+
+  // 플레이 영역
+  ctx.fillStyle = '#0d1018'; ctx.fillRect(b.x, b.y, b.w, b.h);
+
+  // 그리드: 스냅 간격 (확대했을 때만) + 100px
+  const gridLines = (g, color) => {
+    ctx.strokeStyle = color; ctx.lineWidth = px; ctx.beginPath();
+    for (let x = Math.floor(tlx / g) * g; x < brx; x += g) { ctx.moveTo(x, tly); ctx.lineTo(x, bry); }
+    for (let y = Math.floor(tly / g) * g; y < bry; y += g) { ctx.moveTo(tlx, y); ctx.lineTo(brx, y); }
+    ctx.stroke();
+  };
+  if (snap < 100 && snap * z >= 8) gridLines(snap, 'rgba(120,140,180,0.045)');
+  gridLines(100, 'rgba(120,140,180,0.10)');
+  // 원점 축
+  ctx.strokeStyle = 'rgba(120,140,180,0.22)'; ctx.lineWidth = px; ctx.beginPath();
+  ctx.moveTo(0, tly); ctx.lineTo(0, bry); ctx.moveTo(tlx, 0); ctx.lineTo(brx, 0); ctx.stroke();
+
+  // 경계 밖 사망선
+  if ($('viewOob').checked) {
+    const m = cfg.outOfBoundsMargin;
+    ctx.setLineDash([12 * px, 10 * px]); ctx.strokeStyle = 'rgba(255,92,108,0.35)'; ctx.lineWidth = 1.5 * px;
+    ctx.strokeRect(b.x - m, b.y - m, b.w + 2 * m, b.h + 2 * m); ctx.setLineDash([]);
+  }
+
+  // 자동 테두리 벽
+  const border = [
+    { x: b.x - BORDER, y: b.y - BORDER, w: b.w + 2 * BORDER, h: BORDER }, { x: b.x - BORDER, y: b.y + b.h, w: b.w + 2 * BORDER, h: BORDER },
+    { x: b.x - BORDER, y: b.y, w: BORDER, h: b.h }, { x: b.x + b.w, y: b.y, w: BORDER, h: b.h }];
+  for (const w of border) {
+    ctx.fillStyle = cfg.wallMode === 'death' ? 'rgba(122,31,43,0.7)' : cfg.wallMode === 'stick' ? 'rgba(31,63,122,0.7)' : 'rgba(43,49,66,0.7)';
+    ctx.fillRect(w.x, w.y, w.w, w.h);
+  }
+  if (L.borderGrapple) { ctx.strokeStyle = 'rgba(154,209,255,0.5)'; ctx.lineWidth = 2 * px; ctx.strokeRect(b.x, b.y, b.w, b.h); }
+
+  // 벽
+  for (const w of L.walls) {
+    const mode = w.mode || cfg.wallMode;
+    ctx.fillStyle = mode === 'death' ? '#7a1f2b' : mode === 'stick' ? '#1f3f7a' : '#2b3142';
+    ctx.fillRect(w.x, w.y, w.w, w.h);
+    if (w.grapple) { ctx.strokeStyle = '#9ad1ff'; ctx.lineWidth = 2 * px; ctx.strokeRect(w.x, w.y, w.w, w.h); }
+    if (mode === 'death') { ctx.strokeStyle = '#ff5c6c'; ctx.lineWidth = 1.5 * px; ctx.strokeRect(w.x, w.y, w.w, w.h); }
+  }
+
+  // 로프 사거리
+  if ($('viewReach').checked) {
+    ctx.strokeStyle = 'rgba(255,209,102,0.10)'; ctx.lineWidth = 1 * px; ctx.setLineDash([6 * px, 6 * px]);
+    for (const a of L.anchors) { ctx.beginPath(); ctx.arc(a.x, a.y, cfg.ropeMaxLength, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.setLineDash([]);
+  }
+
+  // 골
+  ctx.fillStyle = 'rgba(126,231,135,0.18)'; ctx.strokeStyle = '#7ee787'; ctx.lineWidth = 3 * px;
+  ctx.beginPath(); ctx.arc(L.goal.x, L.goal.y, L.goal.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  // 앵커
+  for (const a of L.anchors) {
+    ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(a.x, a.y, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,209,102,0.35)'; ctx.lineWidth = 1.5 * px;
+    ctx.beginPath(); ctx.arc(a.x, a.y, cfg.anchorHitRadius, 0, Math.PI * 2); ctx.stroke();
+  }
+  // 픽업
+  for (const pk of L.pickups) {
+    ctx.fillStyle = '#4dd9ff'; ctx.beginPath();
+    ctx.moveTo(pk.x, pk.y - 14); ctx.lineTo(pk.x + 11, pk.y); ctx.lineTo(pk.x, pk.y + 14); ctx.lineTo(pk.x - 11, pk.y);
+    ctx.closePath(); ctx.fill();
+  }
+  // 시작 위치 (플레이어와 같은 크기)
+  const hw = cfg.playerWidth / 2, hh = cfg.playerHeight / 2;
+  ctx.fillStyle = '#f4f7fb'; ctx.fillRect(L.start.x - hw, L.start.y - hh, hw * 2, hh * 2);
+
+  // 새 벽 미리보기
+  if (drag && drag.type === 'create' && drag.rect) {
+    const r = drag.rect;
+    ctx.fillStyle = 'rgba(154,209,255,0.18)'; ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = '#9ad1ff'; ctx.lineWidth = 1.5 * px; ctx.setLineDash([6 * px, 4 * px]);
+    ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]);
+  }
+
+  // ---------- 화면 좌표: 라벨, 선택, 손잡이
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.font = '11px ui-monospace, Consolas, monospace'; ctx.textBaseline = 'bottom';
+  const label = (text, x, y, color) => { const [sx, sy] = w2s(x, y); ctx.fillStyle = color; ctx.fillText(text, sx + 4, sy - 4); };
+  label('START', L.start.x + hw, L.start.y - hh, '#c7d2e6');
+  label('GOAL', L.goal.x + L.goal.r * 0.7, L.goal.y - L.goal.r * 0.7, '#7ee787');
+
+  // 커서 아래 강조
+  if (!drag && mouse.inside && tool !== 'wall') {
+    const h = hitTest(mouse.wx, mouse.wy);
+    if (h && !(sel && h.kind === sel.kind && h.i === sel.i)) outline(h, 'rgba(255,255,255,0.35)', 1);
+  }
+  if (sel) {
+    outline(sel, '#ffd166', 2);
+    if (isRectSel(sel)) {
+      const hs = handleSize(objRef(sel));
+      for (const [, x, y] of handlesOf(objRef(sel))) {
+        const [sx, sy] = w2s(x, y);
+        ctx.fillStyle = '#0a0c11'; ctx.fillRect(sx - hs / 2 - 1, sy - hs / 2 - 1, hs + 2, hs + 2);
+        ctx.fillStyle = '#ffd166'; ctx.fillRect(sx - hs / 2, sy - hs / 2, hs, hs);
+      }
+      const r = objRef(sel), [sx, sy] = w2s(r.x, r.y + r.h);
+      ctx.fillStyle = '#ffd166'; ctx.textBaseline = 'top';
+      ctx.fillText(`${r.w} × ${r.h}`, sx, sy + 8);
+    }
+  }
+  // 스냅 커서
+  if (mouse.inside && tool !== 'select' && tool !== 'erase') {
+    const [sx, sy] = w2s(snapV(mouse.wx), snapV(mouse.wy));
+    ctx.strokeStyle = 'rgba(255,209,102,0.8)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(sx - 6, sy); ctx.lineTo(sx + 6, sy); ctx.moveTo(sx, sy - 6); ctx.lineTo(sx, sy + 6); ctx.stroke();
+  }
+  updateFooter();
+}
+
+function outline(s, color, width) {
+  ctx.strokeStyle = color; ctx.lineWidth = width;
+  const r = objRef(s); if (!r) return;
+  if (s.kind === 'wall' || s.kind === 'bounds') {
+    const [x1, y1] = w2s(r.x, r.y), [x2, y2] = w2s(r.x + r.w, r.y + r.h);
+    ctx.strokeRect(x1 - 2, y1 - 2, x2 - x1 + 4, y2 - y1 + 4);
+  } else if (s.kind === 'start') {
+    const hw = cfg.playerWidth / 2, hh = cfg.playerHeight / 2;
+    const [x1, y1] = w2s(r.x - hw, r.y - hh), [x2, y2] = w2s(r.x + hw, r.y + hh);
+    ctx.strokeRect(x1 - 3, y1 - 3, x2 - x1 + 6, y2 - y1 + 6);
+  } else {
+    const rad = s.kind === 'goal' ? r.r : s.kind === 'anchor' ? cfg.anchorHitRadius : 16;
+    const [sx, sy] = w2s(r.x, r.y);
+    ctx.beginPath(); ctx.arc(sx, sy, rad * cam.zoom + 4, 0, Math.PI * 2); ctx.stroke();
+  }
+}
+
+// =====================================================================
+// 마우스
+// =====================================================================
+function updateMouse(e) {
+  const r = cv.getBoundingClientRect();
+  mouse.sx = e.clientX - r.left; mouse.sy = e.clientY - r.top;
+  [mouse.wx, mouse.wy] = s2w(mouse.sx, mouse.sy);
+}
+
+cv.addEventListener('contextmenu', e => e.preventDefault());
+
+cv.addEventListener('mousedown', e => {
+  if (!L) return;
+  updateMouse(e); altDown = e.altKey;
+  const startPan = () => { drag = { type: 'pan', sx: mouse.sx, sy: mouse.sy, cx: cam.x, cy: cam.y }; };
+  if (e.button === 1 || e.button === 2 || spaceDown) { e.preventDefault(); startPan(); return; }
+  if (e.button !== 0) return;
+  const px = mouse.wx, py = mouse.wy;
+
+  if (tool === 'select') {
+    const hn = hitHandle(mouse.sx, mouse.sy);
+    if (hn) {
+      drag = { type: 'resize', handle: hn, prev: snapshot(), orig: { ...objRef(sel) } };
+      return;
+    }
+    const h = hitTest(px, py);
+    if (h) {
+      sel = h;
+      drag = { type: 'move', prev: snapshot(), orig: { ...objRef(h) }, wx: px, wy: py };
+      renderProps(); draw();
+    } else {
+      if (sel) { sel = null; renderProps(); }
+      startPan();
+    }
+  } else if (tool === 'wall') {
+    drag = { type: 'create', x0: snapV(px), y0: snapV(py), rect: null };
+  } else if (tool === 'anchor') {
+    mutate(() => { L.anchors.push({ x: snapV(px), y: snapV(py) }); sel = { kind: 'anchor', i: L.anchors.length - 1 }; });
+  } else if (tool === 'pickup') {
+    mutate(() => { L.pickups.push({ x: snapV(px), y: snapV(py) }); sel = { kind: 'pickup', i: L.pickups.length - 1 }; });
+  } else if (tool === 'start') {
+    mutate(() => { L.start.x = snapV(px); L.start.y = snapV(py); sel = { kind: 'start' }; });
+  } else if (tool === 'goal') {
+    mutate(() => { L.goal.x = snapV(px); L.goal.y = snapV(py); sel = { kind: 'goal' }; });
+  } else if (tool === 'erase') {
+    const h = hitTest(px, py);
+    if (h) deleteObj(h);
+  }
+});
+
+window.addEventListener('mousemove', e => {
+  if (!L) return;
+  updateMouse(e); altDown = e.altKey;
+  const r = cv.getBoundingClientRect();
+  mouse.inside = e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
+  if (drag) {
+    if (drag.type === 'pan') {
+      cam.x = drag.cx - (mouse.sx - drag.sx) / cam.zoom;
+      cam.y = drag.cy - (mouse.sy - drag.sy) / cam.zoom;
+    } else if (drag.type === 'move') {
+      const o = objRef(sel), dx = mouse.wx - drag.wx, dy = mouse.wy - drag.wy;
+      o.x = snapV(drag.orig.x + dx); o.y = snapV(drag.orig.y + dy);
+    } else if (drag.type === 'resize') {
+      applyResize(objRef(sel), drag.orig, drag.handle, snapV(mouse.wx), snapV(mouse.wy));
+    } else if (drag.type === 'create') {
+      const x1 = snapV(mouse.wx), y1 = snapV(mouse.wy);
+      drag.rect = { x: Math.min(drag.x0, x1), y: Math.min(drag.y0, y1), w: Math.abs(x1 - drag.x0), h: Math.abs(y1 - drag.y0) };
+    }
+    draw();
+    return;
+  }
+  if (mouse.inside) {
+    let cur = tool === 'select' ? 'default' : 'crosshair';
+    if (spaceDown) cur = 'grab';
+    else if (tool === 'select') {
+      const hn = hitHandle(mouse.sx, mouse.sy);
+      if (hn) cur = HANDLE_CURSOR[hn];
+      else if (hitTest(mouse.wx, mouse.wy)) cur = 'move';
+    } else if (tool === 'erase') cur = hitTest(mouse.wx, mouse.wy) ? 'not-allowed' : 'default';
+    cv.style.cursor = cur;
+    draw();
+  }
+});
+
+window.addEventListener('mouseup', () => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (d.type === 'move' || d.type === 'resize') {
+    if (snapshot() !== d.prev) pushUndo(d.prev);
+    afterChange();
+  } else if (d.type === 'create') {
+    const r = d.rect;
+    if (r && r.w > 0 && r.h > 0) {
+      mutate(() => {
+        L.walls.push({ ...r, grapple: $('brushGrapple').checked, mode: $('brushMode').value || null });
+        sel = { kind: 'wall', i: L.walls.length - 1 };
+      });
+    } else draw();
+  } else draw();
+});
+
+function applyResize(ref, orig, handle, sx, sy) {
+  let x1 = orig.x, y1 = orig.y, x2 = orig.x + orig.w, y2 = orig.y + orig.h;
+  if (handle.includes('w')) x1 = sx;
+  if (handle.includes('e')) x2 = sx;
+  if (handle.includes('n')) y1 = sy;
+  if (handle.includes('s')) y2 = sy;
+  const minS = altDown ? 1 : snap;
+  ref.x = Math.min(x1, x2); ref.w = Math.max(minS, Math.abs(x2 - x1));
+  ref.y = Math.min(y1, y2); ref.h = Math.max(minS, Math.abs(y2 - y1));
+}
+
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  updateMouse(e);
+  const [wx, wy] = s2w(mouse.sx, mouse.sy);
+  cam.zoom = Math.min(4, Math.max(0.03, cam.zoom * Math.pow(1.0015, -e.deltaY)));
+  // 커서 아래 지점이 그대로 있게
+  cam.x = wx - (mouse.sx - W / 2) / cam.zoom;
+  cam.y = wy - (mouse.sy - H / 2) / cam.zoom;
+  [mouse.wx, mouse.wy] = s2w(mouse.sx, mouse.sy);
+  draw();
+}, { passive: false });
+
+// =====================================================================
+// 편집 동작
+// =====================================================================
+function deleteObj(s) {
+  if (!s) return;
+  if (s.kind === 'start' || s.kind === 'goal' || s.kind === 'bounds') {
+    setStatus('시작 위치, 골, 맵 경계는 지울 수 없습니다 (옮기기만 가능).', 'err');
+    return;
+  }
+  mutate(() => {
+    if (s.kind === 'wall') L.walls.splice(s.i, 1);
+    if (s.kind === 'anchor') L.anchors.splice(s.i, 1);
+    if (s.kind === 'pickup') L.pickups.splice(s.i, 1);
+    sel = null;
+  });
+}
+
+function duplicateSel() {
+  if (!sel) return;
+  const off = Math.max(snap, 20);
+  if (sel.kind === 'wall') mutate(() => { const w = L.walls[sel.i]; L.walls.push({ ...w, x: w.x + off, y: w.y + off }); sel = { kind: 'wall', i: L.walls.length - 1 }; });
+  else if (sel.kind === 'anchor') mutate(() => { const a = L.anchors[sel.i]; L.anchors.push({ x: a.x + off, y: a.y + off }); sel = { kind: 'anchor', i: L.anchors.length - 1 }; });
+  else if (sel.kind === 'pickup') mutate(() => { const a = L.pickups[sel.i]; L.pickups.push({ x: a.x + off, y: a.y + off }); sel = { kind: 'pickup', i: L.pickups.length - 1 }; });
+}
+
+function nudge(dx, dy) {
+  if (!sel) return;
+  mutate(() => { const o = objRef(sel); o.x += dx; o.y += dy; });
+}
+
+function setTool(t) {
+  tool = t;
+  document.querySelectorAll('.tool').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
+  drag = null;
+  draw();
+}
+
+// =====================================================================
+// 키보드
+// =====================================================================
+const isTyping = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT'); };
+
+window.addEventListener('keydown', e => {
+  altDown = e.altKey;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); if (document.activeElement) document.activeElement.blur(); save(false); return; }
+  if (isTyping()) { if (e.key === 'Escape') document.activeElement.blur(); return; }
+  if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); return; }
+  if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); doRedo(); return; }
+  if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSel(); return; }
+  if (mod) return;
+  if (e.key === ' ') { e.preventDefault(); spaceDown = true; cv.style.cursor = 'grab'; return; }
+  if (e.key === 'Alt') { e.preventDefault(); draw(); return; }
+  const step = (e.shiftKey ? 10 : 1) * snap;
+  switch (e.key) {
+    case 'Delete': case 'Backspace': e.preventDefault(); deleteObj(sel); return;
+    case 'Escape': if (drag) { drag = null; draw(); } else if (sel) { sel = null; afterChange(); } else setTool('select'); return;
+    case 'ArrowLeft': e.preventDefault(); nudge(-step, 0); return;
+    case 'ArrowRight': e.preventDefault(); nudge(step, 0); return;
+    case 'ArrowUp': e.preventDefault(); nudge(0, -step); return;
+    case 'ArrowDown': e.preventDefault(); nudge(0, step); return;
+  }
+  const k = e.key.toLowerCase();
+  const map = { v: 'select', w: 'wall', a: 'anchor', p: 'pickup', s: 'start', g: 'goal', e: 'erase', x: 'erase' };
+  if (map[k]) { setTool(map[k]); return; }
+  if (k === 'f') fitView();
+});
+window.addEventListener('keyup', e => {
+  altDown = e.altKey;
+  if (e.key === ' ') { spaceDown = false; cv.style.cursor = 'default'; }
+  if (e.key === 'Alt') draw();
+});
+window.addEventListener('blur', () => { spaceDown = false; altDown = false; });
+
+// =====================================================================
+// 속성 패널
+// =====================================================================
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function numField(label, path, opts = {}) {
+  return `<label class="field"><span>${label}</span><input type="number" data-path="${path}" step="${opts.step || 1}"${opts.min != null ? ` min="${opts.min}"` : ''} value="${getPath(path)}"></label>`;
+}
+function getPath(path) { return path.split('.').reduce((o, k) => o?.[k], L); }
+function setPath(path, v) {
+  const keys = path.split('.'); let o = L;
+  for (let i = 0; i < keys.length - 1; i++) o = o[keys[i]];
+  o[keys[keys.length - 1]] = v;
+}
+
+function renderProps() {
+  const P = $('props');
+  if (!L) { P.innerHTML = ''; return; }
+  let h = '';
+  h += `<section><h3>맵 정보</h3>
+    <div class="muted">파일: <b>${file ? esc(file) + '.json' : '(아직 저장 안 함)'}</b></div>
+    <label class="field" style="margin-top:8px"><span>이름 (게임 화면에 표시, 영문)</span><input type="text" data-path="name" value="${esc(L.name)}"></label>
+    <label class="field" style="margin-top:6px"><span>힌트 (영문)</span><textarea data-path="hint">${esc(L.hint)}</textarea></label>
+  </section>`;
+  h += `<section><h3>맵 경계 (bounds)</h3>
+    <div class="grid2">${numField('x', 'bounds.x')}${numField('y', 'bounds.y')}${numField('너비 w', 'bounds.w', { min: 1 })}${numField('높이 h', 'bounds.h', { min: 1 })}</div>
+    <label class="check"><input type="checkbox" data-path="borderGrapple" ${L.borderGrapple ? 'checked' : ''}> 테두리 벽에 로프 걸림</label>
+    <div class="muted">테두리 벽(두께 40)은 게임이 자동으로 만듭니다.</div>
+  </section>`;
+  h += `<section><h3>시작 / 골</h3>
+    <div class="grid2">${numField('시작 x', 'start.x')}${numField('시작 y', 'start.y')}</div>
+    <div class="grid3" style="margin-top:6px">${numField('골 x', 'goal.x')}${numField('골 y', 'goal.y')}${numField('반지름', 'goal.r', { min: 1 })}</div>
+  </section>`;
+
+  h += `<section><h3>선택한 것</h3>`;
+  if (!sel) h += `<div class="muted">없음. 선택 도구(<kbd>V</kbd>)로 클릭하세요.</div>`;
+  else if (sel.kind === 'wall') {
+    const w = L.walls[sel.i], p = `walls.${sel.i}`;
+    h += `<div class="muted" style="margin-bottom:6px">벽 #${sel.i + 1}</div>
+      <div class="grid2">${numField('x', p + '.x')}${numField('y', p + '.y')}${numField('너비 w', p + '.w', { min: 1 })}${numField('높이 h', p + '.h', { min: 1 })}</div>
+      <label class="check"><input type="checkbox" data-path="${p}.grapple" ${w.grapple ? 'checked' : ''}> 로프 걸림 (grapple)</label>
+      <label class="field"><span>벽 종류</span><select data-path="${p}.mode">
+        ${[['', '기본 (게임 설정: ' + cfg.wallMode + ')'], ['bounce', 'bounce 튕김'], ['death', 'death 즉사'], ['stick', 'stick 달라붙음']]
+          .map(([v, t]) => `<option value="${v}" ${(w.mode || '') === v ? 'selected' : ''}>${t}</option>`).join('')}
+      </select></label>
+      <div class="btnrow"><button data-act="dup">복제 (Ctrl+D)</button><button data-act="del" class="danger">삭제 (Del)</button></div>`;
+  } else if (sel.kind === 'anchor' || sel.kind === 'pickup') {
+    const p = `${sel.kind}s.${sel.i}`;
+    h += `<div class="muted" style="margin-bottom:6px">${sel.kind === 'anchor' ? '앵커' : '부스트 픽업'} #${sel.i + 1}</div>
+      <div class="grid2">${numField('x', p + '.x')}${numField('y', p + '.y')}</div>
+      <div class="btnrow"><button data-act="dup">복제 (Ctrl+D)</button><button data-act="del" class="danger">삭제 (Del)</button></div>`;
+  } else if (sel.kind === 'start') h += `<div class="muted">시작 위치 — 위 "시작 / 골"에서 숫자로도 고칠 수 있습니다.</div>`;
+  else if (sel.kind === 'goal') h += `<div class="muted">골 — 위 "시작 / 골"에서 반지름을 바꿀 수 있습니다.</div>`;
+  else if (sel.kind === 'bounds') h += `<div class="muted">맵 경계 — 손잡이를 끌어 크기를 바꾸거나 위 칸에 숫자를 넣으세요.</div>`;
+  h += `</section>`;
+
+  const warns = checkLevel();
+  h += `<section><h3>검사</h3>${warns.length ? warns.map(([bad, t]) => `<div class="warn ${bad ? 'bad' : ''}">${bad ? '✖' : '⚠'} ${esc(t)}</div>`).join('')
+    : '<div class="okmsg">✔ 문제 없음</div>'}</section>`;
+  P.innerHTML = h;
+
+  P.querySelectorAll('[data-path]').forEach(el => {
+    el.addEventListener('change', () => {
+      const path = el.dataset.path;
+      let v;
+      if (el.type === 'checkbox') v = el.checked;
+      else if (el.type === 'number') { v = Number(el.value); if (!Number.isFinite(v)) { renderProps(); return; } if (el.min !== '' && v < Number(el.min)) v = Number(el.min); }
+      else if (el.tagName === 'SELECT') v = el.value || null;
+      else v = el.value;
+      mutate(() => setPath(path, v));
+    });
+  });
+  P.querySelectorAll('[data-act]').forEach(el => el.addEventListener('click', () => {
+    if (el.dataset.act === 'dup') duplicateSel();
+    if (el.dataset.act === 'del') deleteObj(sel);
+  }));
+}
+
+/** [심각?, 메시지] 목록. 심각한 것은 저장 전에 한 번 더 묻는다. */
+function checkLevel() {
+  const out = [], b = L.bounds;
+  const hw = cfg.playerWidth / 2, hh = cfg.playerHeight / 2;
+  const nonAscii = /[^\x20-\x7E]/;
+  if (nonAscii.test(L.name)) out.push([false, '이름에 영문 외 글자가 있으면 게임에서 ?로 보입니다.']);
+  if (nonAscii.test(L.hint)) out.push([false, '힌트에 영문 외 글자가 있으면 게임에서 ?로 보입니다.']);
+  const inside = (x, y) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+  if (!inside(L.start.x, L.start.y)) out.push([true, '시작 위치가 맵 경계 밖입니다.']);
+  if (!inside(L.goal.x, L.goal.y)) out.push([false, '골이 맵 경계 밖입니다.']);
+  const playerBox = { x: L.start.x - hw, y: L.start.y - hh, w: hw * 2, h: hh * 2 };
+  const overlap = (a, c) => a.x < c.x + c.w && a.x + a.w > c.x && a.y < c.y + c.h && a.y + a.h > c.y;
+  L.walls.forEach((w, i) => {
+    if (overlap(playerBox, w)) out.push([(w.mode || cfg.wallMode) === 'death', `시작 위치가 벽 #${i + 1}과 겹칩니다.`]);
+  });
+  {
+    const qx = Math.max(playerBox.x, Math.min(L.goal.x, playerBox.x + playerBox.w));
+    const qy = Math.max(playerBox.y, Math.min(L.goal.y, playerBox.y + playerBox.h));
+    if (Math.hypot(qx - L.goal.x, qy - L.goal.y) <= L.goal.r) out.push([true, '시작하자마자 골에 닿습니다.']);
+  }
+  L.anchors.forEach((a, i) => { if (L.walls.some(w => inRect(a.x, a.y, w))) out.push([false, `앵커 #${i + 1}이 벽 안에 있습니다.`]); });
+  L.pickups.forEach((a, i) => { if (L.walls.some(w => inRect(a.x, a.y, w))) out.push([false, `픽업 #${i + 1}이 벽 안에 있습니다.`]); });
+  return out;
+}
+
+// =====================================================================
+// 서버 통신
+// =====================================================================
+async function api(method, url, body) {
+  const opt = { method, headers: {} };
+  if (method !== 'GET') { opt.headers['Content-Type'] = 'application/json'; opt.body = body ?? '{}'; }
+  const r = await fetch(url, opt);
+  const text = await r.text();
+  let data; try { data = JSON.parse(text); } catch { data = text; }
+  if (!r.ok) throw new Error((data && data.error) || (data && data.detail) || r.statusText || ('HTTP ' + r.status));
+  return data;
+}
+
+async function refreshList(selectFile) {
+  const data = await api('GET', '/api/levels');
+  levelList = data.levels;
+  const s = $('levelSel');
+  s.innerHTML = '';
+  if (!file) { const o = new Option('(저장 안 한 새 맵)', ''); s.add(o); }
+  for (const l of levelList) {
+    const o = new Option(`${l.file}.json — ${l.error ? '⚠ 읽기 오류' : l.name}`, l.file);
+    s.add(o);
+  }
+  s.value = selectFile ?? file ?? '';
+}
+
+async function openLevel(f) {
+  if (isDirty() && !confirm('저장하지 않은 변경이 있습니다. 버리고 다른 맵을 열까요?')) { $('levelSel').value = file ?? ''; return; }
+  try {
+    const raw = await api('GET', '/api/levels/' + encodeURIComponent(f));
+    L = normalize(raw);
+    file = f;
+    savedJson = toJson(L);
+    undoStack = []; redoStack = []; sel = null;
+    history.replaceState(null, '', '#' + f);
+    await refreshList(f);
+    fitView(); afterChange();
+    setStatus(`${f}.json 열림`);
+  } catch (e) {
+    setStatus(`${f}.json 열기 실패: ${e.message} (JSON을 직접 고쳐야 합니다)`, 'err');
+    $('levelSel').value = file ?? '';
+  }
+}
+
+function newLevel() {
+  if (isDirty() && !confirm('저장하지 않은 변경이 있습니다. 버리고 새 맵을 만들까요?')) return;
+  L = newTemplate(); file = null; savedJson = '';
+  undoStack = []; redoStack = []; sel = null;
+  history.replaceState(null, '', '#');
+  refreshList('');
+  fitView(); afterChange();
+  setStatus('새 맵 — 저장할 때 파일 이름을 정합니다.');
+}
+
+function suggestName() {
+  for (let i = levelList.length + 1; ; i++) { const n = 'level' + i; if (!levelList.some(l => l.file === n)) return n; }
+}
+
+async function save(asNew) {
+  if (!L) return false;
+  let f = file;
+  if (!f || asNew) {
+    f = prompt('파일 이름 (영문/숫자/-/_ , 확장자 없이)', asNew && file ? file + '-copy' : suggestName());
+    if (!f) return false;
+    f = f.trim().replace(/\.json$/i, '');
+    if (!FILE_RX.test(f)) { alert('파일 이름은 영문, 숫자, -, _ 만 쓸 수 있습니다 (1~64자).'); return false; }
+    if (f !== file && levelList.some(l => l.file === f) && !confirm(`${f}.json 이 이미 있습니다. 덮어쓸까요?`)) return false;
+  }
+  const bad = checkLevel().filter(([b]) => b);
+  if (bad.length && !confirm('검사에서 문제가 있습니다:\n- ' + bad.map(x => x[1]).join('\n- ') + '\n\n그래도 저장할까요?')) return false;
+  const body = toJson(L);
+  try {
+    await api('PUT', '/api/levels/' + encodeURIComponent(f), body);
+    file = f; savedJson = body;
+    history.replaceState(null, '', '#' + f);
+    await refreshList(f);
+    afterChange();
+    setStatus(`${f}.json 저장됨 — 게임이 켜져 있으면 바로 이 맵으로 바뀝니다.`, 'ok');
+    return true;
+  } catch (e) {
+    setStatus('저장 실패: ' + e.message, 'err');
+    return false;
+  }
+}
+
+async function deleteLevel() {
+  if (!file) { newLevel(); return; }
+  if (!confirm(`${file}.json 을 삭제할까요?\n(완전히 지우지 않고 levels/.trash 폴더로 옮깁니다)`)) return;
+  try {
+    await api('DELETE', '/api/levels/' + encodeURIComponent(file));
+    const gone = file;
+    savedJson = toJson(L); // 확인 창 다시 안 뜨게
+    file = null;
+    await refreshList();
+    if (levelList.length) await openLevel(levelList[0].file); else newLevel();
+    setStatus(`${gone}.json → levels/.trash 로 옮겼습니다.`, 'ok');
+  } catch (e) { setStatus('삭제 실패: ' + e.message, 'err'); }
+}
+
+async function play() {
+  if (!file || isDirty()) { if (!(await save(false))) return; }
+  try {
+    const r = await api('POST', '/api/play/' + encodeURIComponent(file));
+    setStatus(r.message, 'ok');
+  } catch (e) { setStatus('게임 실행 실패: ' + e.message, 'err'); }
+}
+
+// =====================================================================
+// UI 갱신
+// =====================================================================
+let statusTimer = 0;
+function setStatus(text, kind = '') {
+  const s = $('status'); s.textContent = text; s.className = kind;
+  clearTimeout(statusTimer);
+  if (kind !== 'err') statusTimer = setTimeout(() => { s.textContent = ''; s.className = ''; updateTitle(); }, 6000);
+}
+
+function updateTitle() {
+  const d = isDirty();
+  document.title = (d ? '● ' : '') + (file ? file + '.json' : '새 맵') + ' — Zero-G Rope 맵 에디터';
+  $('btnSave').textContent = d ? '저장 ●' : '저장';
+  $('btnUndo').disabled = !undoStack.length;
+  $('btnRedo').disabled = !redoStack.length;
+  $('btnDelete').disabled = !file;
+}
+
+function updateFooter() {
+  if (!L) return;
+  $('fCoord').textContent = mouse.inside ? `x ${Math.round(mouse.wx)}, y ${Math.round(mouse.wy)}  (스냅 ${snapV(mouse.wx)}, ${snapV(mouse.wy)})` : 'x –, y –';
+  $('fZoom').textContent = `zoom ${Math.round(cam.zoom * 100)}%`;
+  const names = { select: '선택', wall: '벽', anchor: '앵커', pickup: '픽업', start: '시작', goal: '골', erase: '지우개' };
+  $('fTool').textContent = '도구: ' + names[tool];
+  $('fCounts').textContent = `벽 ${L.walls.length} · 앵커 ${L.anchors.length} · 픽업 ${L.pickups.length}`;
+}
+
+function afterChange() { fixSel(); renderProps(); updateTitle(); draw(); }
+
+// =====================================================================
+// 연결 / 시작
+// =====================================================================
+document.querySelectorAll('.tool').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
+$('btnNew').onclick = newLevel;
+$('btnSave').onclick = () => save(false);
+$('btnSaveAs').onclick = () => save(true);
+$('btnDelete').onclick = deleteLevel;
+$('btnUndo').onclick = doUndo;
+$('btnRedo').onclick = doRedo;
+$('btnPlay').onclick = play;
+$('btnFit').onclick = fitView;
+$('levelSel').onchange = e => { if (e.target.value) openLevel(e.target.value); };
+$('snapSel').onchange = e => { snap = Number(e.target.value); e.target.blur(); draw(); };
+$('viewReach').onchange = e => { e.target.blur(); draw(); };
+$('viewOob').onchange = e => { e.target.blur(); draw(); };
+$('brushGrapple').onchange = e => e.target.blur();
+$('brushMode').onchange = e => e.target.blur();
+window.addEventListener('resize', resize);
+window.addEventListener('beforeunload', e => { if (isDirty()) { e.preventDefault(); e.returnValue = ''; } });
+
+(async function init() {
+  setTool('select');
+  resize();
+  try { cfg = { ...cfg, ...(await api('GET', '/api/config')) }; } catch { /* 기본값 */ }
+  try {
+    await refreshList();
+    const want = decodeURIComponent(location.hash.slice(1));
+    const first = levelList.find(l => l.file === want) || levelList.find(l => !l.error);
+    if (first) await openLevel(first.file); else newLevel();
+  } catch (e) {
+    setStatus('서버에 연결할 수 없습니다: ' + e.message, 'err');
+  }
+})();
+</script>
+</body>
+</html>

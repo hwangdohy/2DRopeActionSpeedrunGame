@@ -52,6 +52,14 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
     GameState _state = null!;
     readonly string _rootDir;       // levels/ 와 config.json 이 있는 폴더
     readonly List<string> _levelFiles = new();
+    readonly string? _startLevelId; // --level <파일이름>
+
+    // ---- 레벨 파일 감시 (맵 에디터에서 저장하면 바로 반영)
+    FileSystemWatcher? _watcher;
+    readonly object _watchLock = new();
+    string? _watchChangedId;        // 마지막으로 저장/생성된 파일 (확장자 제외)
+    bool _watchPending;
+    double _watchQuiet;             // 이벤트가 몰려올 때 잠깐 기다렸다 한 번만 처리
 
     // ---- 입력
     readonly List<InputEvent> _queue = new();
@@ -65,8 +73,10 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
     double _fps = 60, _fpsAcc, _secAcc;
     int _fpsN, _stepCount, _stepsLastSec;
 
-    public ZeroGRopeGame()
+    public ZeroGRopeGame(string[] args)
     {
+        int li = Array.IndexOf(args, "--level");
+        if (li >= 0 && li + 1 < args.Length) _startLevelId = args[li + 1];
         _gdm = new GraphicsDeviceManager(this)
         {
             PreferredBackBufferWidth = 1600,
@@ -108,19 +118,15 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
         try { if (File.Exists(ConfigPath)) { cfg = Config.FromJson(File.ReadAllText(ConfigPath)); cfgMsg = "CONFIG LOADED"; } }
         catch (Exception e) { cfgMsg = "CONFIG.JSON ERROR: " + e.Message; }
 
-        var levels = new List<Level>();
-        var levelsDir = Path.Combine(_rootDir, "levels");
-        if (Directory.Exists(levelsDir))
-            _levelFiles.AddRange(Directory.GetFiles(levelsDir, "*.json").OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
-        string? lvlErr = null;
-        foreach (var f in _levelFiles)
-        {
-            try { levels.Add(LevelLoader.Load(f)); }
-            catch (Exception e) { levels.Add(ErrorLevel(Path.GetFileName(f))); lvlErr = $"{Path.GetFileName(f)}: {e.Message}"; }
-        }
-        if (levels.Count == 0) { levels.Add(ErrorLevel("levels/*.json")); lvlErr = "NO LEVEL FILES IN " + levelsDir; }
-
+        var (levels, lvlErr) = ScanLevels();
         _state = new GameState(cfg, levels, new JsonBestStore(BestPath));
+        if (_startLevelId != null)
+        {
+            int si = _state.Levels.FindIndex(l => string.Equals(l.Id, _startLevelId, StringComparison.OrdinalIgnoreCase));
+            if (si >= 0) _state.LoadLevel(si);
+            else lvlErr ??= "NO LEVEL NAMED " + _startLevelId;
+        }
+        StartWatcher();
         UpdateViewSize();
         _cam.Snap(_state.Player.Pos);
         _prevKb = Keyboard.GetState();
@@ -128,6 +134,117 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
 
         if (lvlErr != null) _hud.Flash("LEVEL LOAD ERROR - " + lvlErr, error: true, seconds: 8);
         else if (cfgMsg != null) _hud.Flash(cfgMsg, error: cfgMsg.Contains("ERROR"));
+    }
+
+    string LevelsDir => Path.Combine(_rootDir, "levels");
+
+    /// <summary>levels/*.json 전부 읽기 (파일 이름 순). _levelFiles도 갱신. 마지막 오류 메시지를 같이 돌려준다.</summary>
+    (List<Level> levels, string? error) ScanLevels()
+    {
+        _levelFiles.Clear();
+        if (Directory.Exists(LevelsDir))
+            _levelFiles.AddRange(Directory.GetFiles(LevelsDir, "*.json").OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
+        var levels = new List<Level>();
+        string? err = null;
+        foreach (var f in _levelFiles)
+        {
+            try { levels.Add(LevelLoader.Load(f)); }
+            catch (Exception e)
+            {
+                var el = ErrorLevel(Path.GetFileName(f));
+                el.Id = Path.GetFileNameWithoutExtension(f);
+                levels.Add(el);
+                err = $"{Path.GetFileName(f)}: {e.Message}";
+            }
+        }
+        if (levels.Count == 0) { levels.Add(ErrorLevel("levels/*.json")); err = "NO LEVEL FILES IN " + LevelsDir; }
+        return (levels, err);
+    }
+
+    void StartWatcher()
+    {
+        if (!Directory.Exists(LevelsDir)) return;
+        try
+        {
+            _watcher = new FileSystemWatcher(LevelsDir, "*.json")
+            {
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                IncludeSubdirectories = false,
+            };
+            void OnSaved(string? name)
+            {
+                lock (_watchLock)
+                {
+                    _watchPending = true;
+                    _watchQuiet = 0.2;
+                    if (name != null && name.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                        _watchChangedId = Path.GetFileNameWithoutExtension(name);
+                }
+            }
+            _watcher.Changed += (_, e) => OnSaved(e.Name);
+            _watcher.Created += (_, e) => OnSaved(e.Name);
+            _watcher.Renamed += (_, e) => OnSaved(e.Name);
+            _watcher.Deleted += (_, _) => OnSaved(null);
+            _watcher.EnableRaisingEvents = true;
+        }
+        catch { _watcher = null; /* 감시 실패해도 F5로 다시 읽을 수 있다 */ }
+    }
+
+    /// <summary>
+    /// 레벨 폴더 변경 처리 (메인 스레드). 저장된 파일이 있으면 그 레벨로 바로 전환 (에디터 → 플레이),
+    /// 삭제/다른 변경이면 목록만 갱신하고 지금 플레이는 유지.
+    /// </summary>
+    void ProcessWatcher(double dt)
+    {
+        string? changedId;
+        lock (_watchLock)
+        {
+            if (!_watchPending) return;
+            _watchQuiet -= dt;
+            if (_watchQuiet > 0) return;
+            _watchPending = false;
+            changedId = _watchChangedId;
+            _watchChangedId = null;
+        }
+        RescanLevels(changedId, switchToChanged: true);
+    }
+
+    /// <summary>폴더를 다시 읽는다. switchToChanged면 changedId 레벨을 새로 로드해서 전환.</summary>
+    void RescanLevels(string? changedId, bool switchToChanged)
+    {
+        string currentId = _state.Level.Id;
+        var (levels, err) = ScanLevels();
+        int changedIdx = changedId == null ? -1 : levels.FindIndex(l => string.Equals(l.Id, changedId, StringComparison.OrdinalIgnoreCase));
+        int currentIdx = levels.FindIndex(l => string.Equals(l.Id, currentId, StringComparison.OrdinalIgnoreCase));
+
+        Console.WriteLine($"[levels] rescan: {levels.Count} files, changed={changedId ?? "-"}, current={currentId}");
+        if (switchToChanged && changedIdx >= 0)
+        {
+            Console.WriteLine($"[levels] switched to {changedId} ({changedIdx + 1}/{levels.Count})");
+            _state.ReplaceLevelList(levels, changedIdx);
+            _queue.Clear();
+            _state.LoadLevel(changedIdx);
+            if (err != null && levels[changedIdx].Name.StartsWith("LOAD ERROR"))
+                _hud.Flash("LOAD ERROR - " + err, error: true, seconds: 6);
+            else
+                _hud.Flash($"LOADED {changedId}.json ({changedIdx + 1}/{levels.Count})");
+            return;
+        }
+        if (currentIdx >= 0)
+        {
+            // 지금 레벨은 그대로 두고 목록만 갱신 (진행 중인 런을 끊지 않음)
+            _state.ReplaceLevelList(levels, currentIdx);
+            _hud.Flash($"LEVEL LIST UPDATED ({levels.Count} LEVELS)");
+        }
+        else
+        {
+            // 지금 레벨 파일이 사라졌으면 첫 레벨로
+            _state.ReplaceLevelList(levels, -1);
+            _queue.Clear();
+            _state.LoadLevel(0);
+            _hud.Flash($"{currentId}.json REMOVED - LOADED {levels[0].Id}", error: true);
+        }
+        if (err != null) _hud.Flash("LEVEL LOAD ERROR - " + err, error: true, seconds: 6);
     }
 
     /// <summary>JSON 로드 실패 시 대신 넣는 빈 레벨 (게임이 죽지 않게).</summary>
@@ -150,6 +267,7 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
 
     protected override void UnloadContent()
     {
+        _watcher?.Dispose();
         _d?.Dispose();
         _sb?.Dispose();
     }
@@ -190,9 +308,14 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
             _queue.Add(InputEvent.Boost(kb.IsKeyDown(Keys.W), kb.IsKeyDown(Keys.A), kb.IsKeyDown(Keys.S), kb.IsKeyDown(Keys.D)));
 
         if (Pressed(kb, _prevKb, Keys.R)) _queue.Add(InputEvent.Restart());
-        if (Pressed(kb, _prevKb, Keys.D1)) _queue.Add(InputEvent.Level(0));
-        if (Pressed(kb, _prevKb, Keys.D2)) _queue.Add(InputEvent.Level(1));
-        if (Pressed(kb, _prevKb, Keys.D3)) _queue.Add(InputEvent.Level(2));
+        // 레벨 선택: 1~9 = 목록 순서, [ / ] = 이전/다음 (맵이 9개보다 많아도 넘길 수 있게)
+        for (int i = 0; i < 9; i++)
+            if (Pressed(kb, _prevKb, Keys.D1 + i) && i < _state.Levels.Count) _queue.Add(InputEvent.Level(i));
+        int n = _state.Levels.Count;
+        if (n > 0 && Pressed(kb, _prevKb, Keys.OemOpenBrackets))
+            _queue.Add(InputEvent.Level(_state.LevelIndex < 0 ? 0 : (_state.LevelIndex - 1 + n) % n));
+        if (n > 0 && Pressed(kb, _prevKb, Keys.OemCloseBrackets))
+            _queue.Add(InputEvent.Level(_state.LevelIndex < 0 ? 0 : (_state.LevelIndex + 1) % n));
         if (Pressed(kb, _prevKb, Keys.F1)) _showDebug = !_showDebug;
         if (Pressed(kb, _prevKb, Keys.F2)) _menu.Open = !_menu.Open;
         if (Pressed(kb, _prevKb, Keys.F3)) SaveConfig();
@@ -231,18 +354,11 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
         catch (Exception e) { _hud.Flash("CONFIG SAVE FAILED: " + e.Message, error: true); }
     }
 
+    /// <summary>F5: 레벨 폴더를 다시 읽고(새 파일/삭제 반영) 현재 레벨을 새로 로드.</summary>
     void ReloadCurrentLevel()
     {
-        int i = _state.LevelIndex;
-        if (i < 0 || i >= _levelFiles.Count) { _hud.Flash("NO LEVEL FILE TO RELOAD", error: true); return; }
-        try
-        {
-            _state.Levels[i] = LevelLoader.Load(_levelFiles[i]);
-            _queue.Clear();
-            _state.LoadLevel(i);
-            _hud.Flash("RELOADED " + Path.GetFileName(_levelFiles[i]));
-        }
-        catch (Exception e) { _hud.Flash("RELOAD FAILED: " + e.Message, error: true, seconds: 6); }
+        if (string.IsNullOrEmpty(_state.Level.Id)) { _hud.Flash("NO LEVEL FILE TO RELOAD", error: true); return; }
+        RescanLevels(_state.Level.Id, switchToChanged: true);
     }
 
     // =================================================================
@@ -265,6 +381,7 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
         if (IsActive && !_wasActive) { _prevKb = Keyboard.GetState(); _prevMouse = Mouse.GetState(); }
         _wasActive = IsActive;
         if (IsActive) ReadInput(dt);
+        ProcessWatcher(dt);
 
         // 고정 타임스텝 물리. 큐에 쌓인 이벤트는 다음 틱 시작에 처리.
         _acc += dt;

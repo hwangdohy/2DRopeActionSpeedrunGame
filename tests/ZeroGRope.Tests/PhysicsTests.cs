@@ -422,6 +422,30 @@ public class PhysicsTests
         Assert.Equal(a, b);
     }
 
+    // ---------------------------------------------------------------- 맵 파일 / 에디터 저장 검사
+    [Fact]
+    public void LevelFiles_AllPassEditorValidation_AndIdIsFileName()
+    {
+        var files = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "levels"), "*.json");
+        Assert.NotEmpty(files);
+        foreach (var f in files)
+        {
+            LevelLoader.Validate(File.ReadAllText(f));
+            Assert.Equal(Path.GetFileNameWithoutExtension(f), LevelLoader.Load(f).Id);
+        }
+    }
+
+    [Theory]
+    [InlineData("""{ "bounds": { "x": 0, "y": 0, "w": 0, "h": 100 } }""")]
+    [InlineData("""{ "bounds": { "x": 0, "y": 0, "w": 100, "h": 100 }, "goal": { "x": 1, "y": 1, "r": 0 } }""")]
+    [InlineData("""{ "bounds": { "x": 0, "y": 0, "w": 100, "h": 100 }, "walls": [ { "x": 0, "y": 0, "w": 10, "h": -1 } ] }""")]
+    [InlineData("""{ "bounds": { "x": 0, "y": 0, "w": 100, "h": 100 }, "walls": [ { "x": 0, "y": 0, "w": 10, "h": 10, "mode": "lava" } ] }""")]
+    [InlineData("""{ "name": "no bounds" }""")]
+    public void Validate_RejectsBrokenLevels(string json)
+    {
+        Assert.ThrowsAny<Exception>(() => LevelLoader.Validate(json));
+    }
+
     /// <summary>레벨 1에서 로프·감기·풀기·부스트를 섞은 틱별 입력 시퀀스.</summary>
     static List<InputFrame> BuildInputSequence()
     {

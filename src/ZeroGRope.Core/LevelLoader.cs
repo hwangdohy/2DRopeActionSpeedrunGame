@@ -58,5 +58,28 @@ public static class LevelLoader
         return level;
     }
 
-    public static Level Load(string path) => Parse(File.ReadAllText(path));
+    public static Level Load(string path)
+    {
+        var level = Parse(File.ReadAllText(path));
+        level.Id = Path.GetFileNameWithoutExtension(path);
+        return level;
+    }
+
+    /// <summary>파싱 + 에디터 저장용 추가 검사. 문제가 있으면 InvalidDataException.</summary>
+    public static Level Validate(string json)
+    {
+        var level = Parse(json);
+        var b = level.Bounds;
+        if (!(b.W > 0 && b.H > 0)) throw new InvalidDataException("bounds w/h must be > 0");
+        if (!(level.Goal.R > 0)) throw new InvalidDataException("goal r must be > 0");
+        // 앞의 4개는 자동 생성된 테두리 벽
+        for (int i = 4; i < level.Walls.Count; i++)
+        {
+            var w = level.Walls[i];
+            if (!(w.W > 0 && w.H > 0)) throw new InvalidDataException($"wall #{i - 3}: w/h must be > 0");
+            if (w.Mode is not (null or "bounce" or "death" or "stick"))
+                throw new InvalidDataException($"wall #{i - 3}: unknown mode '{w.Mode}'");
+        }
+        return level;
+    }
 }

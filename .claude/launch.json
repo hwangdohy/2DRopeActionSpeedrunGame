@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "map-editor",
+      "runtimeExecutable": "dotnet",
+      "runtimeArgs": ["run", "--project", "tools/ZeroGRope.MapEditor", "--", "--no-browser"],
+      "port": 5180
+    }
+  ]
+}

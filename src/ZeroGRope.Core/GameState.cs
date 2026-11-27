@@ -131,8 +131,21 @@ public sealed class GameState
         Best = SafeGetBest();
     }
 
-    // ASSUMPTION: best.json 키는 "level1", "level2"... (목록 순서). 목록 밖 레벨은 "custom:이름".
-    string BestKey =>LevelIndex >= 0 ? $"level{LevelIndex + 1}" : $"custom:{Level.Name}";
+    // ASSUMPTION: best.json 키는 레벨 파일 이름(Level.Id, 예: "level1"). Id가 없으면 목록 순서/이름으로 대신한다.
+    string BestKey =>
+        !string.IsNullOrEmpty(Level.Id) ? Level.Id
+        : LevelIndex >= 0 ? $"level{LevelIndex + 1}" : $"custom:{Level.Name}";
+
+    /// <summary>
+    /// 레벨 목록을 바꾼다 (파일 추가/삭제 반영). 지금 플레이 중인 레벨은 리셋하지 않고, 새 목록에서의 위치만 갱신.
+    /// currentIndex가 -1이면 지금 레벨은 목록 밖으로 취급.
+    /// </summary>
+    public void ReplaceLevelList(IEnumerable<Level> levels, int currentIndex)
+    {
+        Levels.Clear();
+        Levels.AddRange(levels);
+        LevelIndex = currentIndex >= 0 && currentIndex < Levels.Count ? currentIndex : -1;
+    }
 
     long? SafeGetBest()
     {

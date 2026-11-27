@@ -23,6 +23,8 @@ public sealed record Goal(double X, double Y, double R);
 
 public sealed class Level
 {
+    /// <summary>파일 이름 (확장자 제외). 최고 기록 키, 에디터/핫 리로드에서 레벨을 찾는 데 쓴다.</summary>
+    public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Hint { get; set; } = "";
     public Rect Bounds { get; set; } = new(0, 0, 1000, 1000);
