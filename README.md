@@ -1,6 +1,7 @@
 # Zero-G Rope — FNA(C#) 이동 프로토타입
 
 `zero-g-rope-prototype-spec.md`대로 `index.html`의 물리·조작을 C#/FNA로 옮긴 그레이박스 프로토타입이다.
+지금까지 어떻게 만들었는지와 앞으로의 방향은 [docs/OVERVIEW.md](docs/OVERVIEW.md)에 정리했다.
 
 ## 스크린샷
 
