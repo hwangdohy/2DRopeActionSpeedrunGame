@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+*.user
+TestResults/
+config.json
+lib/fnalibs/
+levels/.trash/
+levels/*.tmp
+.claude/
