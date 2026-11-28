@@ -46,7 +46,14 @@ public sealed class TuningMenu
                 },
             },
             Num("boostPower", c => c.BoostPower, (c, v) => c.BoostPower = v, 10, 50, 1500),
-            Num("reelSpeed", c => c.ReelSpeed, (c, v) => c.ReelSpeed = v, 10, 20, 1000),
+            Num("reelInSpeed", c => c.ReelSpeed, (c, v) => c.ReelSpeed = v, 5, 20, 1000),
+            Num("reelOutSpeed", c => c.ReelOutSpeed, (c, v) => c.ReelOutSpeed = v, 5, 20, 1000),
+            new Item
+            {
+                Label = "reelPower",
+                Show = c => c.ReelPower <= 0 ? "0 (UNLIMITED)" : (c.ReelPower / 1000).ToString("0", Inv) + "K",
+                Adjust = (c, dir, big) => c.ReelPower = Math.Clamp(Math.Round((c.ReelPower + dir * 20_000 * (big ? 10 : 1)) / 20_000) * 20_000, 0, 4_000_000),
+            },
             Num("ropeMaxLength", c => c.RopeMaxLength, (c, v) => c.RopeMaxLength = v, 10, 100, 1200),
             Num("restitution", c => c.Restitution, (c, v) => c.Restitution = v, 0.01, 0, 1, "0.00"),
             new Item

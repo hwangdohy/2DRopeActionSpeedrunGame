@@ -189,12 +189,22 @@ public static class Physics
         {
             int reelDir = (s.ReelIn ? 1 : 0) - (s.ReelOut ? 1 : 0); // +1 = 감기
             double oldL = rope.L;
+            double dx = px - rope.Anchor.X, dy = py - rope.Anchor.Y, r = Vec2d.Hypot(dx, dy);
             if (reelDir != 0)
             {
                 double lo = Math.Min(oldL, cfg.RopeMinLength), hi = Math.Max(oldL, cfg.RopeMaxLength);
-                rope.L = Clamp(oldL - reelDir * cfg.ReelSpeed * h, lo, hi);
+                double speed = reelDir > 0 ? cfg.ReelSpeed : cfg.ReelOutSpeed;
+                // 윈치 출력 제한: 장력(≈ 접선속도²/반지름) × 감는 속도 ≤ ReelPower.
+                // 감는 중엔 안쪽으로 끌려가던 관성 때문에 줄이 아주 잠깐씩 느슨해지므로 팽팽 여부와 상관없이 적용한다
+                // (느슨할 때 늦게 감는 건 에너지에 영향 없음).
+                if (reelDir > 0 && cfg.ReelPower > 0 && r > 1e-6)
+                {
+                    double vt0 = (-vx * dy + vy * dx) / r;
+                    double tension = vt0 * vt0 / r;
+                    if (tension * speed > cfg.ReelPower) speed = cfg.ReelPower / tension;
+                }
+                rope.L = Clamp(oldL - reelDir * speed * h, lo, hi);
             }
-            double dx = px - rope.Anchor.X, dy = py - rope.Anchor.Y, r = Vec2d.Hypot(dx, dy);
             if (cfg.RopeStiffness >= 1)
             {
                 // ---- 강체 로프: 늘어나지 않음, 당기기만 함

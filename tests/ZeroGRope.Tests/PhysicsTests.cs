@@ -98,12 +98,19 @@ public class PhysicsTests
         var reel = new InputFrame { ReelIn = true };
         int guard = 0;
         while (s.Rope!.L > 100 + 1e-9 && guard++ < 1000) s.Step(reel);
-        Assert.Equal(100, s.Rope.L, 6);
-        // 감기가 끝난 순간(팽팽, r = 100)에 측정한다. 감기를 멈추면 안쪽으로 감기던 속도(-reelSpeed)가
-        // 남아서 줄이 느슨해지는 게 index.html의 동작이므로, 그 뒤에 재면 r < 100 지점이 잡힌다.
-        Assert.Equal(100, s.GetRopeInfo()!.Value.Dist, 3);
+        // 감기 속도가 틱 단위로 딱 떨어지지 않으면(285px/s → 틱당 2.375) 100 바로 아래에서 멈춘다.
+        double perTick = s.Config.ReelSpeed / s.Config.PhysicsHz;
+        Assert.InRange(s.Rope.L, 100 - perTick - 1e-9, 100 + 1e-9);
+        // 감기가 끝난 순간에 측정한다. 윈치 출력 제한(ReelPower) 때문에 빨라질수록 감기가 느려져서,
+        // 직전에 안쪽으로 끌려가던 속도가 남아 줄이 살짝 느슨할 수 있다(r ≤ L). 각운동량은 팽팽하든 느슨하든
+        // 보존되므로 실제 거리 r 기준으로 확인한다.
+        double r = s.GetRopeInfo()!.Value.Dist;
+        // (느슨 판정은 직선으로 예측하므로 느슨한 서브스텝에서 L을 아주 조금 넘을 수 있다: +0.1 허용)
+        Assert.InRange(r, s.Rope.L - 2, s.Rope.L + 0.1);
+        // 각운동량 보존: 접선 속도 비 = 200 / r (r = 100이면 2.00). 명세의 ±0.03(±1.5%)과 같은 허용치.
         double ratio = TangentialSpeed(s, Vec2d.Zero) / vt0;
-        Assert.InRange(ratio, 1.97, 2.03);
+        double expected = 200 / r;
+        Assert.InRange(ratio, expected * 0.985, expected * 1.015);
     }
 
     // ---------------------------------------------------------------- 4
@@ -175,17 +182,18 @@ public class PhysicsTests
 
     // ---------------------------------------------------------------- 7b (추가 규칙)
     [Fact]
-    public void T07b_SetMode_SameDirectionBoost_DoublesCurrentSpeed()
+    public void T07b_SetMode_SameDirectionBoost_MultipliesCurrentSpeed()
     {
         var s = NewState(OpenLevel());
+        double m = s.Config.BoostSameDirMultiplier; // 기본 1.5
         s.Player.Vel = new Vec2d(600, 0);
         s.Step(Events(InputEvent.Boost(false, false, false, true))); // 오른쪽 = 진행 방향
-        Assert.Equal(new Vec2d(1200, 0), s.Player.Vel);
+        Assert.Equal(new Vec2d(600 * m, 0), s.Player.Vel);
 
-        // 20° 어긋난 진행 방향도 "같은 방향" (22.5° 이내) → 부스트 방향으로 2배
+        // 20° 어긋난 진행 방향도 "같은 방향" (22.5° 이내) → 부스트 방향으로 배율만큼
         s.Player.Vel = new Vec2d(Math.Cos(20 * Math.PI / 180) * 500, Math.Sin(20 * Math.PI / 180) * 500);
         s.Step(Events(InputEvent.Boost(false, false, false, true)));
-        Assert.Equal(1000, s.Player.Vel.X, 9);
+        Assert.Equal(500 * m, s.Player.Vel.X, 9);
         Assert.Equal(0, s.Player.Vel.Y, 9);
     }
 
@@ -193,7 +201,7 @@ public class PhysicsTests
     public void T07c_SetMode_SameDirectionBoost_Edges()
     {
         var s = NewState(OpenLevel(), c => c.StartBoosts = c.MaxBoosts = 5);
-        // 느릴 때: 2배(200)가 boostPower보다 작으면 boostPower
+        // 느릴 때: 배율을 곱해도(150) boostPower보다 작으면 boostPower
         s.Player.Vel = new Vec2d(100, 0);
         s.Step(Events(InputEvent.Boost(false, false, false, true)));
         Assert.Equal(new Vec2d(450, 0), s.Player.Vel);
@@ -420,6 +428,41 @@ public class PhysicsTests
         var a = Play();
         var b = Play();
         Assert.Equal(a, b);
+    }
+
+    // ---------------------------------------------------------------- 윈치 출력 제한 / 최고 속력 (추가 규칙)
+    [Fact]
+    public void Winch_EnergyGainedByReeling_IsBoundedByReelPower()
+    {
+        var s = Swinging(300, 600);
+        double e0 = s.TotalEnergy();
+        double seconds = 3;
+        Run(s, Ticks(seconds), new InputFrame { ReelIn = true });
+        double gained = s.TotalEnergy() - e0;
+        Assert.True(gained > 0, "reeling should still add speed");
+        Assert.True(gained <= s.Config.ReelPower * seconds * 1.05, $"gained {gained:0} > power × time {s.Config.ReelPower * seconds:0}");
+        // 제한이 없으면 훨씬 많이 얻는다 (최소 길이까지 감기면 속도 7.5배)
+        var free = Swinging(300, 600, c => { c.ReelPower = 0; c.MaxSpeed = 0; });
+        Run(free, Ticks(seconds), new InputFrame { ReelIn = true });
+        Assert.True(free.TotalEnergy() - e0 > gained * 3);
+    }
+
+    [Fact]
+    public void MaxSpeed_DefaultIsHumanReactionLimit_AndIsNeverExceeded()
+    {
+        var cfg = new Config();
+        Assert.Equal(1350 / 0.40, cfg.MaxSpeed, 9);
+        // add 모드로 같은 방향 부스트를 계속 써도, 감기를 무제한으로 해도 상한을 넘지 않는다
+        var s = NewState(OpenLevel(), c => { c.BoostMode = "add"; c.StartBoosts = c.MaxBoosts = 20; c.ReelPower = 0; });
+        double peak = 0;
+        for (int i = 0; i < 20; i++)
+        {
+            s.Step(Events(InputEvent.Boost(false, false, false, true)));
+            peak = Math.Max(peak, Speed(s));
+        }
+        var r = Swinging(400, 1000, c => c.ReelPower = 0);
+        for (int i = 0; i < Ticks(3); i++) { r.Step(new InputFrame { ReelIn = true }); peak = Math.Max(peak, Speed(r)); }
+        Assert.True(peak <= cfg.MaxSpeed + 1e-6, $"peak {peak}");
     }
 
     // ---------------------------------------------------------------- 맵 파일 / 에디터 저장 검사

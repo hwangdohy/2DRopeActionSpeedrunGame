@@ -1,16 +1,25 @@
 # Zero-G Rope TAS  (1 tick = 1/120 s)
-# found by tools/ZeroGRope.TasSearch: 203 ticks (1.692s)
+# found by tools/ZeroGRope.TasSearch: 422 ticks (3.517s)
 level level1
 # ticks, inputs:  G x y = rope (aim), I = reel in, O = reel out, B + U/D/L/R = boost
-   15
-    1,G,-311.9397662556434,308.6582838174552,I,B,D
-    3,G,I
-    1,G
-   43,G,-60.41490066747852,48.93140725413008,I
-    1,G
-    1,B,UR
-   21,G,1300,750,I
-    1,G,500,350,I,B,UL
-   85,G,I
-    1,G,I,B,DR
-   45
+    1,B,R
+    9
+    1,G,1300,750,B,UR
+    3,G
+    1,G,2050,500
+   37,G,2700,300,I
+    1,G,I,B,UR
+    6,G,I
+    1,G,1300,250,B,DR
+   12,G
+    1,G,O,B,UR
+   75,G,O
+    1,G,1300,750,O,B,UL
+   10,G,O
+   81
+    1,G,1297.3795987733956,125.50163889605659,I,B,UL
+   29,G,I
+   13,G,O
+    1,B,L
+   60,G,1300,250,I
+   78

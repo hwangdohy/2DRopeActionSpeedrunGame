@@ -91,6 +91,13 @@ public sealed partial class ZeroGRopeGame : Microsoft.Xna.Framework.Game
         if (args.Contains("--smooth")) _cam.PixelMode = false;
         int tai = Array.IndexOf(args, "--tas");
         if (tai >= 0 && tai + 1 < args.Length) _tasArgPath = Path.GetFullPath(args[tai + 1]);
+        _showcaseArg = args.Contains("--tas-showcase");
+        _exitWhenDone = args.Contains("--exit-when-done");
+        int ssi = Array.IndexOf(args, "--start-signal");
+        if (ssi >= 0 && ssi + 1 < args.Length) _startSignal = Path.GetFullPath(args[ssi + 1]);
+        int sdi = Array.IndexOf(args, "--start-delay");
+        if (sdi >= 0 && sdi + 1 < args.Length && double.TryParse(args[sdi + 1], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var sd)) _startDelay = Math.Max(0, sd);
         int ti = Array.IndexOf(args, "--capture-tick");
         if (ti >= 0 && ti + 1 < args.Length && int.TryParse(args[ti + 1], out var t)) _captureTick = t;
         _gdm = new GraphicsDeviceManager(this)
@@ -129,6 +136,16 @@ public sealed partial class ZeroGRopeGame : Microsoft.Xna.Framework.Game
     {
         base.Initialize();
 
+        // FNA는 Windows에서 창이 포커스를 잃으면 최소화하도록 SDL 힌트를 켠다.
+        // 창 모드 게임이라 다른 창·모니터를 클릭할 때마다 최소화되면 불편하고 OBS 창 캡처도 안 되므로 끈다.
+        // 포커스를 잃을 때의 입력 처리(로프 해제, 홀드 초기화)는 Update에서 따로 한다.
+        try
+        {
+            SDL3.SDL.SDL_SetHintWithPriority(SDL3.SDL.SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0",
+                                             SDL3.SDL.SDL_HintPriority.SDL_HINT_OVERRIDE);
+        }
+        catch { /* SDL2 백엔드 등: 기본 동작 유지 */ }
+
         var cfg = new Config();
         string? cfgMsg = null;
         try { if (File.Exists(ConfigPath)) { cfg = Config.FromJson(File.ReadAllText(ConfigPath)); cfgMsg = "CONFIG LOADED"; } }
@@ -148,7 +165,8 @@ public sealed partial class ZeroGRopeGame : Microsoft.Xna.Framework.Game
         {
             StartWatcher();
             StartTasWatcher();
-            if (_tasArgPath != null) TasStart(_tasArgPath);
+            if (_showcaseArg) ShowcaseBegin();
+            else if (_tasArgPath != null) TasStart(_tasArgPath);
         }
         UpdateViewSize();
         _cam.Snap(_state.Player.Pos);
@@ -479,6 +497,7 @@ public sealed partial class ZeroGRopeGame : Microsoft.Xna.Framework.Game
         if (_tas.Active)
         {
             // TAS 재생: 파일의 입력을 틱마다 넣는다 (일시정지·한 틱씩·빨리감기)
+            ShowcaseUpdate(dt);
             _stepCount += TasAdvance(dt, step);
         }
         else

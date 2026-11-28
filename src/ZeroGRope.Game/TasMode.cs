@@ -63,17 +63,27 @@ public sealed partial class ZeroGRopeGame
         TasStart(candidates.OrderByDescending(File.GetLastWriteTimeUtc).First());
     }
 
-    void TasStart(string path)
+    IBestStore? _savedBestStore;
+
+    void TasStart(string path, bool paused = false)
     {
+        if (!_tas.Active)
+        {
+            // TAS 재생은 내 최고 기록을 읽지도 쓰지도 않는다
+            _savedBestStore = _state.BestStore;
+            _state.BestStore = null;
+        }
         _tas.Active = true;
         _tas.Path = path;
         _tas.Paused = false;
-        TasLoadAndSeek(seekTo: 0, pauseAfter: false);
+        TasLoadAndSeek(seekTo: 0, pauseAfter: paused);
     }
 
     void TasStop()
     {
         _tas.Active = false;
+        _state.BestStore = _savedBestStore;
+        _showcase.Clear(); _showcasePhase = ShowcasePhase.Off;
         _tas.Script = null;
         _reelIn = _reelOut = _ropeHeld = false;
         _queue.Clear();
@@ -149,6 +159,68 @@ public sealed partial class ZeroGRopeGame
         if (Pressed(kb, _prevKb, Keys.OemPeriod) && _tas.Error == null) { _tas.Paused = true; TasStepOne(withEffects: true); }
         if (Pressed(kb, _prevKb, Keys.R)) TasLoadAndSeek(0, pauseAfter: false);
         _tas.Fast = kb.IsKeyDown(Keys.Tab);
+    }
+
+    // ================================================================= 쇼케이스 (녹화용)
+    // --tas-showcase [--start-delay 초] [--exit-when-done]
+    //   레벨 순서대로 tas/<레벨>.tas를 차례로 재생. 처음엔 멈춘 채 start-delay초 기다리고(녹화 시작할 시간),
+    //   한 판이 끝나면 2초 쉬고 다음 판, 다 끝나면 (옵션) 게임을 끈다.
+    enum ShowcasePhase { Off, Waiting, Playing, Between }
+    readonly Queue<string> _showcase = new();
+    ShowcasePhase _showcasePhase = ShowcasePhase.Off;
+    double _showcaseTimer, _startDelay = 3;
+    bool _showcaseArg, _exitWhenDone;
+    string? _startSignal;
+
+    void ShowcaseBegin()
+    {
+        foreach (var lv in _state.Levels)
+        {
+            string p = Path.Combine(TasDir, lv.Id + ".tas");
+            if (!string.IsNullOrEmpty(lv.Id) && File.Exists(p)) _showcase.Enqueue(p);
+        }
+        if (_showcase.Count == 0) { _hud.Flash("NO tas/<LEVEL>.tas FILES FOR SHOWCASE", error: true, seconds: 6); return; }
+        TasStart(_showcase.Dequeue(), paused: true);
+        _showcasePhase = ShowcasePhase.Waiting;
+        _showcaseTimer = _startDelay;
+    }
+
+    void ShowcaseUpdate(double dt)
+    {
+        switch (_showcasePhase)
+        {
+            case ShowcasePhase.Waiting:
+                _tas.Paused = true;
+                // --start-signal 파일이 있으면, 그 파일이 생길 때까지 기다린다 (녹화 시작과 맞추기)
+                if (_startSignal != null)
+                {
+                    if (!File.Exists(_startSignal)) break;
+                    try { File.Delete(_startSignal); } catch { }
+                    _startSignal = null;
+                }
+                if ((_showcaseTimer -= dt) <= 0) { _tas.Paused = false; _showcasePhase = ShowcasePhase.Playing; }
+                break;
+            case ShowcasePhase.Playing:
+                bool done = (_tas.Index >= _tas.Frames.Count && (_tas.FinishedAt != null || _tas.Paused))
+                            || _tas.Index >= _tas.Frames.Count + 240   // 못 깨는 TAS면 2초 더 보고 넘어감
+                            || _tas.Error != null;
+                if (done) { _showcasePhase = ShowcasePhase.Between; _showcaseTimer = 2.0; }
+                break;
+            case ShowcasePhase.Between:
+                if ((_showcaseTimer -= dt) > 0) break;
+                if (_showcase.Count > 0)
+                {
+                    TasStart(_showcase.Dequeue(), paused: true);
+                    _showcasePhase = ShowcasePhase.Waiting;
+                    _showcaseTimer = 0.8;
+                }
+                else
+                {
+                    _showcasePhase = ShowcasePhase.Off;
+                    if (_exitWhenDone) Exit();
+                }
+                break;
+        }
     }
 
     // ================================================================= 파일 감시 (저장하면 바로 다시 계산)

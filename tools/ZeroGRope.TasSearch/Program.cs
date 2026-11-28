@@ -11,7 +11,7 @@ using ZeroGRope.Core;
 // 아직 못 깬 입력은 "벽을 돌아가는 거리"로 골에 얼마나 가까이 갔는지로 비교한다.
 // =====================================================================
 
-string? levelPath = null, outPath = null, seedPath = null;
+string? levelPath = null, outPath = null, seedPath = null, reportPath = null;
 double seconds = 60;
 int maxTicks = 2400;
 for (int i = 0; i < args.Length; i++)
@@ -22,8 +22,29 @@ for (int i = 0; i < args.Length; i++)
         case "--out": outPath = args[++i]; break;
         case "--max-ticks": maxTicks = int.Parse(args[++i]); break;
         case "--seed-tas": seedPath = args[++i]; break;
+        case "--report": reportPath = args[++i]; break;
         default: levelPath = args[i]; break;
     }
+}
+
+// --report tas/level1.tas : TAS를 재생해서 기록과 속도(최고/평균)만 출력
+if (reportPath != null)
+{
+    var script = TasScript.Parse(File.ReadAllText(reportPath));
+    string lp = levelPath ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportPath))!, "..", "levels", script.LevelId + ".json");
+    var rl = LevelLoader.Load(lp);
+    var st = new GameState(new Config(), rl);
+    double peak = 0, sum = 0; int n = 0;
+    foreach (var f in script.BuildFrames())
+    {
+        st.Step(f);
+        double sp = st.Player.Vel.Length;
+        peak = Math.Max(peak, sp);
+        if (st.TimerStartTick >= 0) { sum += sp; n++; }
+        if (st.Finished || st.DeathCount > 0) break;
+    }
+    Console.WriteLine($"{Path.GetFileName(reportPath)}: {(st.Finished ? $"finish {st.FinishTicks} ticks ({st.FinishTicks / 120.0:0.000}s)" : st.DeathCount > 0 ? "DIED" : "did not finish")}, peak speed {peak:0}, avg speed {(n > 0 ? sum / n : 0):0}");
+    return st.Finished ? 0 : 4;
 }
 if (levelPath == null) { Console.WriteLine("usage: TasSearch <level.json> [--seconds 60] [--out file.tas] [--max-ticks 2400]"); return 1; }
 
@@ -90,7 +111,27 @@ if (!check.Finished || check.FinishTicks != final.FinishTicks)
     return 3;
 }
 Console.WriteLine($"verified replay: {check.FinishTicks} ticks");
-if (outPath != null) { File.WriteAllText(outPath, text); Console.WriteLine("saved " + outPath); }
+if (outPath != null)
+{
+    // 이미 있는 TAS가 지금 규칙에서도 깨고 더 빠르면(또는 같으면) 그대로 둔다
+    if (File.Exists(outPath))
+    {
+        try
+        {
+            var old = new GameState(cfg, level);
+            foreach (var f in TasScript.Parse(File.ReadAllText(outPath)).BuildFrames()) { old.Step(f); if (old.Finished || old.DeathCount > 0) break; }
+            if (old.Finished && old.DeathCount == 0 && old.FinishTicks <= check.FinishTicks)
+            {
+                Console.WriteLine($"kept existing {outPath}: {old.FinishTicks} ticks (new search: {check.FinishTicks})");
+                return 0;
+            }
+            Console.WriteLine(old.Finished ? $"existing {outPath}: {old.FinishTicks} ticks → replacing" : $"existing {outPath} no longer finishes → replacing");
+        }
+        catch (Exception e) { Console.WriteLine($"existing {outPath} unreadable ({e.Message}) → replacing"); }
+    }
+    File.WriteAllText(outPath, text);
+    Console.WriteLine("saved " + outPath);
+}
 else Console.WriteLine(text);
 return 0;
 
