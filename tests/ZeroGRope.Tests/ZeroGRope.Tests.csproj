@@ -16,5 +16,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\levels\*.json" Link="levels\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tas\*.tas" Link="tas\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

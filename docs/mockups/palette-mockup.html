@@ -1,0 +1,595 @@
+<title>Zero-G Rope 팔레트</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@400;600&family=Silkscreen&display=swap">
+<style>
+  /* Layout: 작업대(design board) — 위에 큰 화면 하나, 아래에 4개 팔레트 카드. 게임 화면이 주인공이고 나머지는 조용히. */
+  :root {
+    color-scheme: dark;
+    --bg: #0e0d14;
+    --panel: #17151f;
+    --panel-2: #1e1b28;
+    --line: #2b2838;
+    --fg: #ebe8f3;
+    --dim: #9d98ae;
+    --faint: #6d6880;
+    --accent: #ffd27a;      /* 앵커 금색 */
+    --font-display: "Silkscreen", "JetBrains Mono", ui-monospace, monospace;
+    --font-body: "IBM Plex Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.6;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 28px 56px;
+  }
+  .wrap { max-width: 1340px; margin: 0 auto; display: grid; gap: 28px; }
+
+  header { display: grid; gap: 10px; }
+  .wordmark { font-family: var(--font-display); font-size: 13px; letter-spacing: .12em; color: var(--accent); }
+  h1 { margin: 0; font-size: clamp(24px, 3.2vw, 34px); font-weight: 700; line-height: 1.25; text-wrap: balance; }
+  .lede { margin: 0; color: var(--dim); max-width: 68ch; }
+  .lede b { color: var(--fg); font-weight: 500; }
+
+  /* 큰 화면 */
+  .stage { display: grid; gap: 12px; min-width: 0; }
+  .stage-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+  .stage-head h2 { margin: 0; font-size: 20px; font-weight: 700; }
+  .stage-head .note { color: var(--dim); font-size: 14px; min-width: 0; flex: 1 1 320px; }
+  .screen-box { overflow-x: auto; border: 1px solid var(--line); background: #000; border-radius: 4px; }
+  .screen-box.fit { overflow: hidden; }
+  canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+  #main { margin: 0 auto; }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; }
+  .group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .group > span { color: var(--faint); font-size: 12px; letter-spacing: .06em; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; background: var(--panel); color: var(--dim); padding: 6px 11px; font: 500 13px var(--font-body); cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--panel-2); color: var(--fg); box-shadow: inset 0 -2px 0 var(--accent); }
+  .seg button:hover { color: var(--fg); }
+  .seg button:focus-visible, .card:focus-visible, .toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .toggle { border: 1px solid var(--line); background: var(--panel); color: var(--fg); padding: 6px 12px; border-radius: 6px; font: 500 13px var(--font-body); cursor: pointer; }
+
+  /* 팔레트 카드 */
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+  .card { text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 0; color: inherit;
+          font: inherit; cursor: pointer; display: grid; grid-template-rows: auto 1fr; overflow: hidden; min-width: 0; }
+  .card[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .card canvas { width: 100%; height: auto; aspect-ratio: 16 / 9; max-width: 100%; background: #000; }
+  .card-body { padding: 12px 14px 14px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+  .card-title { display: flex; align-items: baseline; gap: 10px; }
+  .card-title b { font-size: 16px; }
+  .card-title .code { font-family: var(--font-display); font-size: 11px; color: var(--faint); letter-spacing: .08em; }
+  .card p { margin: 0; color: var(--dim); font-size: 13.5px; }
+  .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 4px 10px; }
+  .sw { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12px; color: var(--dim); }
+  .sw i { width: 14px; height: 14px; border-radius: 2px; flex: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
+  .sw code { font-family: var(--font-mono); font-size: 11px; color: var(--faint); margin-left: auto; }
+  .sw span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* 확인 목록 */
+  .checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 24px; padding: 16px 18px;
+            border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+  .checks h3 { grid-column: 1 / -1; margin: 0; font-size: 14px; color: var(--accent); font-weight: 500; letter-spacing: .02em; }
+  .checks div { color: var(--dim); font-size: 14px; display: flex; gap: 8px; }
+  .checks div::before { content: "▪"; color: var(--accent); }
+  .foot { color: var(--faint); font-size: 13px; }
+  .foot code { font-family: var(--font-mono); color: var(--dim); }
+
+  @media (max-width: 520px) {
+    .card-title { flex-wrap: wrap; }
+  }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="wordmark">ZERO-G ROPE · PALETTE MOCKUP</div>
+    <h1>같은 장면, 네 가지 색</h1>
+    <p class="lede">게임과 같은 <b>640×360 아트 픽셀</b>(1픽셀 = 월드 2.5, 플레이어 8×11)로 한 장면을 그리고 색 조합만 바꿨습니다.
+      일반 벽, 로프 걸림 벽, 즉사 벽, 달라붙는 벽, 앵커 3개, 부스트 픽업, 골이 모두 들어 있습니다. 카드를 누르면 위에 크게 나옵니다.</p>
+  </header>
+
+  <section class="stage" aria-label="선택한 팔레트 크게 보기">
+    <div class="stage-head">
+      <h2 id="stageName"></h2>
+      <span class="note" id="stageNote"></span>
+    </div>
+    <div class="screen-box fit" id="screenBox"><canvas id="main" width="640" height="360" aria-label="게임 장면 목업"></canvas></div>
+    <div class="controls">
+      <div class="group"><span>남은 부스트</span>
+        <div class="seg" id="boostSeg">
+          <button type="button" data-v="2">2개</button><button type="button" data-v="1" aria-pressed="true">1개</button><button type="button" data-v="0">0개</button>
+        </div>
+      </div>
+      <div class="group"><span>즉사 벽</span>
+        <div class="seg" id="deathSeg">
+          <button type="button" data-v="spikes" aria-pressed="true">가시</button><button type="button" data-v="outline">테두리만</button>
+        </div>
+      </div>
+      <div class="group"><span>배율</span>
+        <div class="seg" id="scaleSeg">
+          <button type="button" data-v="fit" aria-pressed="true">맞춤</button><button type="button" data-v="1">1×</button><button type="button" data-v="2">2×</button><button type="button" data-v="3">3×</button>
+        </div>
+      </div>
+      <button type="button" class="toggle" id="playBtn">일시정지</button>
+    </div>
+  </section>
+
+  <section class="cards" id="cards" aria-label="팔레트 후보"></section>
+
+  <section class="checks">
+    <h3>고를 때 볼 것 (빠르게 날아다니는 게임이라 색이 곧 정보입니다)</h3>
+    <div>즉사 벽이 화면에서 가장 먼저 눈에 띄는가</div>
+    <div>로프가 걸리는 벽(테두리 색)과 일반 벽이 바로 구분되는가</div>
+    <div>앵커가 배경의 별과 헷갈리지 않는가</div>
+    <div>플레이어 색 3단계(부스트 2·1·0개)가 한눈에 구분되는가</div>
+    <div>골과 부스트 픽업이 멀리서도 보이는가</div>
+    <div>오래 봐도 눈이 피곤하지 않은가</div>
+  </section>
+
+  <p class="foot">마음에 드는 팔레트 이름을 알려주시면 게임(<code>ZeroGRopeGame.cs</code>, <code>Background.cs</code>)의 색을 그대로 바꿉니다. 섞고 싶은 부분(예: 2번 배경 + 3번 즉사 벽)도 말씀해 주세요.</p>
+</div>
+
+<script>
+'use strict';
+// =====================================================================
+// 팔레트
+// =====================================================================
+const PALETTES = [
+  {
+    id: 'deep', code: 'A', name: '심우주', mood: '지금 게임 색을 다듬은 버전',
+    note: '차분한 남색 우주. 즉사 벽의 빨강이 확실히 튀고 눈이 편합니다. 대신 전체가 어두워서 밋밋하게 느껴질 수 있어요.',
+    c: {
+      bg: ['#07090f', '#0b0f1a', '#121a2e'], neb: ['#18213a', '#243058'], nebAmt: 0.55,
+      stars: ['#2e3650', '#56648a', '#c9d6f2'], planet: ['#6a7aa3', '#3c4766', '#1d2338'], ring: null,
+      wall: { base: '#2b3142', light: '#414a64', dark: '#1a1e2a', seam: '#222736' },
+      grapple: '#9ad1ff', death: { base: '#6d1a26', stripe: '#4f121b', spike: '#ff5c6c' }, stick: { base: '#1f3f7a', dot: '#3f6cc0' },
+      anchor: { core: '#ffd166', ring: '#8a6d2f' }, rope: '#ffe6a3',
+      player: ['#6e80aa', '#96e8ff', '#f4f7fb'], visor: '#1e2638', outline: null,
+      boost: '#4dd9ff', goal: '#7ee787', hud: '#e8eef8', hudDim: '#7f8ba3', arrow: '#ff9f43',
+    },
+  },
+  {
+    id: 'summit', code: 'B', name: '산 정상의 밤', mood: '셀레스테에 가장 가까운 보라·분홍',
+    note: '보라색 밤하늘과 큰 달. 따뜻하고 감성적입니다. 즉사 벽 분홍과 플레이어(부스트 2개) 분홍이 가까워서 그 부분은 조정이 필요할 수 있어요.',
+    c: {
+      bg: ['#120a26', '#24123d', '#4a1f4f'], neb: ['#341856', '#64286a'], nebAmt: 0.62,
+      stars: ['#3c2d63', '#8a73c2', '#ffe6f6'], planet: ['#f4eaff', '#b9a6e4', '#6d5ca1'], ring: null,
+      wall: { base: '#2c2350', light: '#4a3d7c', dark: '#17112d', seam: '#221b40' },
+      grapple: '#6ff0d8', death: { base: '#5c1236', stripe: '#420c27', spike: '#ff4f7b' }, stick: { base: '#2f58c9', dot: '#6a8fff' },
+      anchor: { core: '#ffd27a', ring: '#8c6a3c' }, rope: '#fff0c9',
+      player: ['#6b67a8', '#8fe6ff', '#ffd3ec'], visor: '#2a1d45', outline: null,
+      boost: '#8ff0ff', goal: '#8df5a6', hud: '#fbefff', hudDim: '#a596c7', arrow: '#ffb36b',
+    },
+  },
+  {
+    id: 'ember', code: 'C', name: '따뜻한 성운', mood: '주황 성운 + 노랑·검정 경고 줄무늬',
+    note: '붉은 성운과 고리 행성. 즉사 벽을 공사장 경고 줄무늬로 칠해서 위험이 가장 잘 읽힙니다. 색이 많아 복잡한 맵에선 산만해질 수 있어요.',
+    c: {
+      bg: ['#0e0710', '#22101c', '#3f1820'], neb: ['#5e2022', '#a8482a'], nebAmt: 0.5,
+      stars: ['#3a2228', '#9a6a5a', '#ffe1c2'], planet: ['#ffc184', '#c56a3e', '#6e3020'], ring: '#e8a070',
+      wall: { base: '#33262f', light: '#523d4b', dark: '#1c131a', seam: '#2a1f27' },
+      grapple: '#5fe4ff', death: { base: '#1f0a0c', stripe: '#f2c230', spike: '#ff4a3d' }, stick: { base: '#3b4fc4', dot: '#7486ff' },
+      anchor: { core: '#fff07a', ring: '#8f7a32' }, rope: '#ffe3b5',
+      player: ['#8c7a90', '#7fe9ff', '#fff3e3'], visor: '#2b1820', outline: null,
+      boost: '#5ef0ff', goal: '#a8ff86', hud: '#fff2e6', hudDim: '#b08a7c', arrow: '#ffd36b',
+    },
+  },
+  {
+    id: 'frost', code: 'D', name: '얼음 행성', mood: '밝은 하늘 + 어두운 벽',
+    note: '밝은 배경에 어두운 벽이라 독특하고 눈이 편합니다. 플레이어에 어두운 테두리가 필요하고, 우주에 떠 있는 느낌은 가장 약해요.',
+    c: {
+      bg: ['#93b9d1', '#bcd8e7', '#e4f0f6'], neb: ['#acd0e2', '#f4fbff'], nebAmt: 0.5,
+      stars: ['#cfe4f0', '#eef7fb', '#ffffff'], planet: ['#ffffff', '#dcebf3', '#a9c8db'], ring: null,
+      wall: { base: '#2a3b52', light: '#43597a', dark: '#17233a', seam: '#22324a' },
+      grapple: '#5fd0ff', death: { base: '#7a1424', stripe: '#5c0f1b', spike: '#e8304a' }, stick: { base: '#3b3f9e', dot: '#8288ff' },
+      anchor: { core: '#ff8a1c', ring: '#b8651c' }, rope: '#33465f',
+      player: ['#9aa8bd', '#5fc9ff', '#ffffff'], visor: '#1b2333', outline: '#1b2333',
+      boost: '#0f9fd3', goal: '#16a34a', hud: '#14202f', hudDim: '#4a6075', arrow: '#ff6b1a',
+    },
+  },
+];
+
+const W = 640, H = 360;
+const opts = { boosts: 1, death: 'spikes', scale: 'fit', playing: true, sel: 1 };
+
+// =====================================================================
+// 장면 (아트 픽셀 좌표). 게임 단위로는 ×2.5 = 1600×900 월드.
+// =====================================================================
+const BORDER = { x0: 28, y0: 32, x1: 640, y1: 346, t: 16 }; // 레벨 모서리(왼쪽 위) 테두리, 두께 16 = 월드 40
+const WALLS = [
+  { x: 296, y: 118, w: 24, h: 160, kind: 'grapple' },
+  { x: 432, y: 48, w: 24, h: 100, kind: 'normal' },
+  { x: 432, y: 246, w: 24, h: 84, kind: 'normal' },
+  { x: 500, y: 196, w: 124, h: 12, kind: 'death' },
+  { x: 516, y: 92, w: 80, h: 14, kind: 'stick' },
+];
+const ANCHORS = [{ x: 180, y: 128 }, { x: 384, y: 88 }, { x: 384, y: 300 }];
+const HOOK = 0, ORBIT_R = 70;
+const PICKUP = { x: 244, y: 262 };
+const GOAL = { x: 584, y: 282, r: 16 };
+const PLANET = { x: 94, y: 300, r: 52 };
+
+// =====================================================================
+// 유틸
+// =====================================================================
+const BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]].map(r => r.map(v => (v + 0.5) / 16));
+const rgb = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+function hash(x, y) { let h = (x * 374761393 + y * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967295; }
+function vnoise(x, y) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const s = t => t * t * (3 - 2 * t);
+  const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
+  return (a + (b - a) * s(xf)) + ((c + (d - c) * s(xf)) - (a + (b - a) * s(xf))) * s(yf);
+}
+function mulberry(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+function px(ctx, x, y, col) { ctx.fillStyle = col; ctx.fillRect(x | 0, y | 0, 1, 1); }
+function rect(ctx, x, y, w, h, col) { ctx.fillStyle = col; ctx.fillRect(x | 0, y | 0, w | 0, h | 0); }
+function line(ctx, x0, y0, x1, y1, col) {
+  x0 |= 0; y0 |= 0; x1 |= 0; y1 |= 0;
+  const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy; ctx.fillStyle = col;
+  for (let i = 0; i < 2000; i++) {
+    ctx.fillRect(x0, y0, 1, 1);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+function circle(ctx, cx, cy, r, col) {
+  let x = r, y = 0, err = 1 - r; ctx.fillStyle = col;
+  while (x >= y) {
+    for (const [a, b] of [[x, y], [y, x], [-y, x], [-x, y], [-x, -y], [-y, -x], [y, -x], [x, -y]]) ctx.fillRect(cx + a, cy + b, 1, 1);
+    y++; if (err < 0) err += 2 * y + 1; else { x--; err += 2 * (y - x) + 1; }
+  }
+}
+function disc(ctx, cx, cy, r, col) {
+  ctx.fillStyle = col;
+  for (let dy = -r; dy <= r; dy++) { const w = Math.floor(Math.sqrt(r * r - dy * dy + r * 0.8)); ctx.fillRect(cx - w, cy + dy, w * 2 + 1, 1); }
+}
+function diamond(ctx, cx, cy, hw, hh, col, filled = true) {
+  ctx.fillStyle = col;
+  for (let dy = -hh; dy <= hh; dy++) {
+    const w = Math.round(hw * (1 - Math.abs(dy) / hh));
+    if (filled) ctx.fillRect(cx - w, cy + dy, w * 2 + 1, 1);
+    else { ctx.fillRect(cx - w, cy + dy, 1, 1); ctx.fillRect(cx + w, cy + dy, 1, 1); }
+  }
+}
+
+// ---- 게임과 같은 5×7 비트맵 폰트 (BitmapFont.cs에서 옮김)
+const GLYPHS = {
+  A: '.###.|#...#|#...#|#####|#...#|#...#|#...#', B: '####.|#...#|#...#|####.|#...#|#...#|####.', C: '.###.|#...#|#....|#....|#....|#...#|.###.',
+  D: '####.|#...#|#...#|#...#|#...#|#...#|####.', E: '#####|#....|#....|####.|#....|#....|#####', F: '#####|#....|#....|####.|#....|#....|#....',
+  G: '.###.|#...#|#....|#.###|#...#|#...#|.####', H: '#...#|#...#|#...#|#####|#...#|#...#|#...#', I: '.###.|..#..|..#..|..#..|..#..|..#..|.###.',
+  J: '..###|...#.|...#.|...#.|...#.|#..#.|.##..', K: '#...#|#..#.|#.#..|##...|#.#..|#..#.|#...#', L: '#....|#....|#....|#....|#....|#....|#####',
+  M: '#...#|##.##|#.#.#|#.#.#|#...#|#...#|#...#', N: '#...#|#...#|##..#|#.#.#|#..##|#...#|#...#', O: '.###.|#...#|#...#|#...#|#...#|#...#|.###.',
+  P: '####.|#...#|#...#|####.|#....|#....|#....', Q: '.###.|#...#|#...#|#...#|#.#.#|#..#.|.##.#', R: '####.|#...#|#...#|####.|#.#..|#..#.|#...#',
+  S: '.####|#....|#....|.###.|....#|....#|####.', T: '#####|..#..|..#..|..#..|..#..|..#..|..#..', U: '#...#|#...#|#...#|#...#|#...#|#...#|.###.',
+  V: '#...#|#...#|#...#|#...#|#...#|.#.#.|..#..', W: '#...#|#...#|#...#|#.#.#|#.#.#|#.#.#|.#.#.', X: '#...#|#...#|.#.#.|..#..|.#.#.|#...#|#...#',
+  Y: '#...#|#...#|.#.#.|..#..|..#..|..#..|..#..', Z: '#####|....#|...#.|..#..|.#...|#....|#####',
+  0: '.###.|#...#|#..##|#.#.#|##..#|#...#|.###.', 1: '..#..|.##..|..#..|..#..|..#..|..#..|.###.', 2: '.###.|#...#|....#|...#.|..#..|.#...|#####',
+  3: '#####|...#.|..#..|...#.|....#|#...#|.###.', 4: '...#.|..##.|.#.#.|#..#.|#####|...#.|...#.', 5: '#####|#....|####.|....#|....#|#...#|.###.',
+  6: '..##.|.#...|#....|####.|#...#|#...#|.###.', 7: '#####|....#|...#.|..#..|.#...|.#...|.#...', 8: '.###.|#...#|#...#|.###.|#...#|#...#|.###.',
+  9: '.###.|#...#|#...#|.####|....#|...#.|.##..', '.': '.....|.....|.....|.....|.....|.##..|.##..', ':': '.....|.##..|.##..|.....|.##..|.##..|.....',
+  '/': '.....|....#|...#.|..#..|.#...|#....|.....', '-': '.....|.....|.....|#####|.....|.....|.....', '[': '.###.|.#...|.#...|.#...|.#...|.#...|.###.',
+  ']': '.###.|...#.|...#.|...#.|...#.|...#.|.###.', ' ': '.....|.....|.....|.....|.....|.....|.....',
+};
+function text(ctx, s, x, y, scale, col) {
+  ctx.fillStyle = col;
+  for (const ch of s.toUpperCase()) {
+    const g = GLYPHS[ch] || GLYPHS[' '];
+    g.split('|').forEach((row, gy) => { for (let gx = 0; gx < 5; gx++) if (row[gx] === '#') ctx.fillRect(x + gx * scale, y + gy * scale, scale, scale); });
+    x += 6 * scale;
+  }
+}
+const textW = (s, scale) => (s.length * 6 - 1) * scale;
+
+// =====================================================================
+// 정적 레이어 (팔레트마다 한 번만 그림)
+// =====================================================================
+function makeCanvas() { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; }
+
+/** 배경: 디더링 그라데이션 + 성운 + 행성 */
+function renderBackground(p) {
+  const cv = makeCanvas(), ctx = cv.getContext('2d');
+  const img = ctx.createImageData(W, H), d = img.data;
+  const bg = p.bg.map(rgb), neb = p.neb.map(rgb), pl = p.planet.map(rgb), ring = p.ring ? rgb(p.ring) : null;
+  const L = [0.62, -0.62, 0.48], ll = Math.hypot(...L); L[0] /= ll; L[1] /= ll; L[2] /= ll;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const th = BAYER[y & 3][x & 3];
+      // 세로 그라데이션 3단 (디더로 경계 섞기)
+      const t = (y / (H - 1)) * 2;
+      const band = Math.min(1, Math.floor(t)), f = t - band;
+      let col = f > th ? bg[band + 1] : bg[band];
+      // 성운: 대각선 띠 모양 노이즈
+      const n = vnoise(x / 70, y / 45) * 0.65 + vnoise(x / 22 + 9, y / 22) * 0.35;
+      const bandShape = Math.max(0, 1 - Math.abs((x * 0.45 + y) - 330) / 210);
+      const v = n * bandShape * p.nebAmt * 1.7;
+      if (v > 0.55 + th * 0.35) col = neb[1]; else if (v > 0.28 + th * 0.35) col = neb[0];
+      // 행성
+      const dx = (x - PLANET.x) / PLANET.r, dy = (y - PLANET.y) / PLANET.r, r2 = dx * dx + dy * dy;
+      if (ring) {
+        const ex = (x - PLANET.x) / (PLANET.r * 1.75), ey = (y - PLANET.y + (x - PLANET.x) * 0.18) / (PLANET.r * 0.32);
+        const e = ex * ex + ey * ey;
+        const behind = r2 < 1 && (y - PLANET.y + (x - PLANET.x) * 0.18) < 0;
+        if (Math.abs(e - 1) < 0.09 && !behind && !(r2 < 1 && false)) col = ring;
+      }
+      if (r2 < 1) {
+        const nz = Math.sqrt(1 - r2);
+        const lit = dx * L[0] + dy * L[1] + nz * L[2] + (th - 0.5) * 0.28;
+        col = lit > 0.55 ? pl[0] : lit > 0.12 ? pl[1] : pl[2];
+        if (ring) {
+          const ey = (y - PLANET.y + (x - PLANET.x) * 0.18) / (PLANET.r * 0.32), ex = (x - PLANET.x) / (PLANET.r * 1.75);
+          if (Math.abs(ex * ex + ey * ey - 1) < 0.09 && ey > 0) col = ring;
+        }
+      }
+      const i = (y * W + x) * 4; d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return cv;
+}
+
+/** 벽 하나 (종류별 질감) */
+function drawWall(ctx, x, y, w, h, kind, p, deathStyle, exposed = { t: true, b: true, l: true, r: true }) {
+  const c = p.wall;
+  if (kind === 'death') {
+    const dc = p.death;
+    rect(ctx, x, y, w, h, dc.base);
+    // 대각선 줄무늬
+    for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) if (((xx + yy) >> 2) % 2 === 0) px(ctx, x + xx, y + yy, dc.stripe);
+    if (deathStyle === 'spikes') {
+      // 드러난 면에 가시 (폭 4, 높이 3)
+      for (let xx = 0; xx + 4 <= w; xx += 4) {
+        if (exposed.t) { rect(ctx, x + xx, y - 1, 4, 1, dc.spike); rect(ctx, x + xx + 1, y - 3, 2, 2, dc.spike); }
+        if (exposed.b) { rect(ctx, x + xx, y + h, 4, 1, dc.spike); rect(ctx, x + xx + 1, y + h + 1, 2, 2, dc.spike); }
+      }
+      for (let yy = 0; yy + 4 <= h; yy += 4) {
+        if (exposed.l) { rect(ctx, x - 1, y + yy, 1, 4, dc.spike); rect(ctx, x - 3, y + yy + 1, 2, 2, dc.spike); }
+        if (exposed.r) { rect(ctx, x + w, y + yy, 1, 4, dc.spike); rect(ctx, x + w + 1, y + yy + 1, 2, 2, dc.spike); }
+      }
+    }
+    // 테두리
+    rect(ctx, x, y, w, 1, dc.spike); rect(ctx, x, y + h - 1, w, 1, dc.spike); rect(ctx, x, y, 1, h, dc.spike); rect(ctx, x + w - 1, y, 1, h, dc.spike);
+    return;
+  }
+  const base = kind === 'stick' ? p.stick.base : c.base;
+  rect(ctx, x, y, w, h, base);
+  if (kind === 'stick') {
+    for (let yy = 2; yy < h - 1; yy += 3) for (let xx = 2 + (yy % 2) * 2; xx < w - 1; xx += 4) px(ctx, x + xx, y + yy, p.stick.dot);
+  } else {
+    // 패널 이음새 + 리벳 (16px 격자)
+    for (let xx = 16; xx < w; xx += 16) rect(ctx, x + xx, y + 1, 1, h - 2, c.seam);
+    for (let yy = 16; yy < h; yy += 16) rect(ctx, x + 1, y + yy, w - 2, 1, c.seam);
+    for (let yy = 3; yy < h - 2; yy += 16) for (let xx = 3; xx < w - 2; xx += 16) px(ctx, x + xx, y + yy, c.light);
+  }
+  // 입체감: 위·왼쪽 밝게, 아래·오른쪽 어둡게
+  rect(ctx, x, y, w, 1, kind === 'stick' ? p.stick.dot : c.light); rect(ctx, x, y, 1, h, kind === 'stick' ? p.stick.dot : c.light);
+  rect(ctx, x, y + h - 1, w, 1, c.dark); rect(ctx, x + w - 1, y, 1, h, c.dark);
+  if (kind === 'grapple') {
+    // 로프 걸림: 밝은 테두리 + 걸쇠 표시
+    const g = p.grapple;
+    rect(ctx, x, y, w, 1, g); rect(ctx, x, y + h - 1, w, 1, g); rect(ctx, x, y, 1, h, g); rect(ctx, x + w - 1, y, 1, h, g);
+    for (let yy = 6; yy < h - 4; yy += 10) { rect(ctx, x + 2, yy + y, 2, 2, g); rect(ctx, x + w - 4, yy + y, 2, 2, g); }
+  }
+}
+
+function renderWalls(p, deathStyle) {
+  const cv = makeCanvas(), ctx = cv.getContext('2d');
+  const b = BORDER;
+  // 레벨 테두리 (로프 걸림) — 위, 왼쪽, 아래
+  drawWall(ctx, b.x0, b.y0, b.x1 - b.x0, b.t, 'grapple', p, deathStyle);
+  drawWall(ctx, b.x0, b.y0 + b.t, b.t, b.y1 - b.y0 - b.t * 2, 'grapple', p, deathStyle);
+  drawWall(ctx, b.x0, b.y1 - b.t, b.x1 - b.x0, b.t, 'grapple', p, deathStyle);
+  for (const w of WALLS) drawWall(ctx, w.x, w.y, w.w, w.h, w.kind, p, deathStyle);
+  return cv;
+}
+
+// 별 (레이어별 고정 위치)
+const STARS = (() => {
+  const rnd = mulberry(7), out = [];
+  for (const [layer, n] of [[0, 150], [1, 70], [2, 18]])
+    for (let i = 0; i < n; i++) out.push({ x: rnd() * W, y: rnd() * H, layer, ph: rnd() * 6.28, sp: 0.6 + rnd() * 1.6 });
+  return out;
+})();
+
+const cache = new Map();
+function layers(p) {
+  const key = p.id + '|' + opts.death;
+  if (!cache.has(p.id)) cache.set(p.id, { bg: renderBackground(p.c) });
+  const entry = cache.get(p.id);
+  if (!entry[opts.death]) entry[opts.death] = renderWalls(p.c, opts.death);
+  return { bg: entry.bg, walls: entry[opts.death] };
+}
+
+// =====================================================================
+// 한 프레임 그리기
+// =====================================================================
+function drawScene(ctx, pal, t) {
+  const p = pal.c, L = layers(pal);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(L.bg, 0, 0);
+
+  // 별: 천천히 흐르고(패럴랙스) 반짝임
+  for (const s of STARS) {
+    const f = [0.15, 0.35, 0.7][s.layer];
+    let x = (s.x - t * 6 * f) % W; if (x < 0) x += W;
+    const y = s.y;
+    const tw = Math.sin(t * s.sp + s.ph);
+    const col = tw > 0.6 && s.layer < 2 ? p.stars[s.layer + 1] : p.stars[s.layer];
+    if (s.layer === 2 && tw > 0.2) { px(ctx, x - 1, y, col); px(ctx, x + 1, y, col); px(ctx, x, y - 1, col); px(ctx, x, y + 1, col); }
+    px(ctx, x, y, col);
+  }
+
+  ctx.drawImage(L.walls, 0, 0);
+
+  // 골: 맥박 링 + 안쪽 디더
+  const gp = (t % 1.1) / 1.1;
+  circle(ctx, GOAL.x, GOAL.y, GOAL.r, p.goal);
+  circle(ctx, GOAL.x, GOAL.y, GOAL.r - 1, p.goal);
+  for (let dy = -GOAL.r + 2; dy <= GOAL.r - 2; dy++) for (let dx = -GOAL.r + 2; dx <= GOAL.r - 2; dx++)
+    if (dx * dx + dy * dy < (GOAL.r - 2) ** 2 && ((dx + dy) & 3) === 0 && ((dy & 1) === 0)) px(ctx, GOAL.x + dx, GOAL.y + dy, p.goal);
+  if (gp < 0.8) { ctx.globalAlpha = 1 - gp / 0.8; circle(ctx, GOAL.x, GOAL.y, Math.round(GOAL.r + gp * 12), p.goal); ctx.globalAlpha = 1; }
+
+  // 픽업 (위아래로 둥실)
+  const bob = Math.round(Math.sin(t * 3) * 1.5);
+  diamond(ctx, PICKUP.x, PICKUP.y + bob, 4, 6, p.boost);
+  px(ctx, PICKUP.x - 1, PICKUP.y + bob - 3, '#ffffff'); px(ctx, PICKUP.x - 2, PICKUP.y + bob - 2, '#ffffff');
+  if (Math.sin(t * 5) > 0.7) { px(ctx, PICKUP.x + 6, PICKUP.y + bob - 6, p.boost); }
+
+  // 플레이어: 걸린 앵커 둘레를 돈다
+  const a = ANCHORS[HOOK];
+  const ang = t * 1.7 + 0.6;
+  const pos = (angle) => ({ x: Math.round(a.x + Math.cos(angle) * ORBIT_R), y: Math.round(a.y + Math.sin(angle) * ORBIT_R) });
+  const P = pos(ang);
+  const body = p.player[opts.boosts];
+
+  // 잔상
+  for (let k = 5; k >= 1; k--) {
+    const g = pos(ang - k * 0.11);
+    ctx.globalAlpha = 0.42 * (1 - k / 6);
+    rect(ctx, g.x - 4, g.y - 5, 8, 11, body);
+  }
+  ctx.globalAlpha = 1;
+
+  // 로프 (팽팽)
+  line(ctx, P.x, P.y, a.x, a.y, p.rope);
+
+  // 앵커
+  ANCHORS.forEach((an, i) => {
+    disc(ctx, an.x, an.y, 3, i === HOOK ? '#ffffff' : p.anchor.core);
+    if (i === HOOK) disc(ctx, an.x, an.y, 2, p.anchor.core);
+    circle(ctx, an.x, an.y, 7, p.anchor.ring);
+  });
+
+  // 플레이어 몸통 8×11 + 바이저 (진행 방향 쪽)
+  const vx = -Math.sin(ang), vy = Math.cos(ang);
+  if (p.outline) rect(ctx, P.x - 5, P.y - 6, 10, 13, p.outline);
+  rect(ctx, P.x - 4, P.y - 5, 8, 11, body);
+  const face = vx > 0.3 ? 1 : vx < -0.3 ? 0 : 0.5;
+  rect(ctx, P.x - 4 + Math.round(5 * face), P.y - 3, 3, 2, p.visor);
+
+  // 속도 화살표
+  const tip = { x: P.x + Math.round(vx * 26), y: P.y + Math.round(vy * 26) };
+  line(ctx, P.x, P.y, tip.x, tip.y, p.arrow);
+  const hx = -vx, hy = -vy, nx = -vy, ny = vx;
+  line(ctx, tip.x, tip.y, Math.round(tip.x + hx * 5 + nx * 3), Math.round(tip.y + hy * 5 + ny * 3), p.arrow);
+  line(ctx, tip.x, tip.y, Math.round(tip.x + hx * 5 - nx * 3), Math.round(tip.y + hy * 5 - ny * 3), p.arrow);
+
+  // 골 주변 반짝이 (위로 떠오름)
+  for (let i = 0; i < 6; i++) {
+    const ph = (t * 0.6 + i / 6) % 1;
+    const sx = GOAL.x + Math.round(Math.sin(i * 2.1) * 12), sy = GOAL.y + GOAL.r - Math.round(ph * 34);
+    ctx.globalAlpha = 1 - ph; px(ctx, sx, sy, p.goal); ctx.globalAlpha = 1;
+  }
+
+  // HUD (게임과 같은 폰트, 아트 픽셀 단위)
+  for (let i = 0; i < 2; i++) diamond(ctx, 9 + i * 12, 9, 4, 6, opts.boosts > 0 ? p.boost : p.hudDim, i < opts.boosts);
+  text(ctx, `BOOST ${opts.boosts}/2`, 4, 18, 1, p.hudDim);
+  const secs = 12.483 + t;
+  const timer = `00:${secs.toFixed(3).padStart(6, '0')}`;
+  text(ctx, timer, (W - textW(timer, 2)) / 2, 3, 2, p.hud);
+  const lvl = '[1/3] 1 - TUTORIAL';
+  text(ctx, lvl, (W - textW(lvl, 1)) / 2, 20, 1, p.hudDim);
+}
+
+// =====================================================================
+// 화면 구성
+// =====================================================================
+const main = document.getElementById('main'), mctx = main.getContext('2d');
+const cardsEl = document.getElementById('cards');
+const thumbs = [];
+
+function swatchList(c) {
+  return [
+    ['배경', c.bg[1]], ['벽', c.wall.base], ['로프 걸림', c.grapple], ['즉사', c.death.spike],
+    ['달라붙음', c.stick.base], ['앵커', c.anchor.core], ['로프', c.rope], ['부스트', c.boost],
+    ['골', c.goal], ['플레이어 2', c.player[2]], ['플레이어 1', c.player[1]], ['플레이어 0', c.player[0]],
+  ];
+}
+
+PALETTES.forEach((pal, i) => {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'card'; b.id = 'card-' + pal.id;
+  b.setAttribute('aria-pressed', String(i === opts.sel));
+  b.innerHTML = `<canvas width="${W}" height="${H}" aria-hidden="true"></canvas>
+    <div class="card-body">
+      <div class="card-title"><span class="code">${pal.code}</span><b>${pal.name}</b></div>
+      <p>${pal.mood}</p>
+      <div class="swatches">${swatchList(pal.c).map(([n, v]) => `<div class="sw"><i style="background:${v}"></i><span>${n}</span><code>${v}</code></div>`).join('')}</div>
+    </div>`;
+  b.addEventListener('click', () => select(i));
+  cardsEl.appendChild(b);
+  thumbs.push(b.querySelector('canvas').getContext('2d'));
+});
+
+function drawThumbs() { PALETTES.forEach((pal, i) => drawScene(thumbs[i], pal, 1.2)); }
+
+function select(i) {
+  opts.sel = i;
+  document.querySelectorAll('.card').forEach((c, k) => c.setAttribute('aria-pressed', String(k === i)));
+  const pal = PALETTES[i];
+  document.getElementById('stageName').textContent = `${pal.code} · ${pal.name}`;
+  document.getElementById('stageNote').textContent = pal.note;
+  if (!opts.playing) drawScene(mctx, pal, lastT);
+}
+
+function applyScale() {
+  const box = document.getElementById('screenBox');
+  const avail = box.clientWidth;
+  if (opts.scale === 'fit') {
+    box.classList.add('fit');
+    const s = Math.floor(avail / W);
+    if (s >= 1) { main.style.width = W * s + 'px'; main.style.height = H * s + 'px'; }
+    else { main.style.width = '100%'; main.style.height = 'auto'; }
+  } else {
+    box.classList.remove('fit');
+    const s = Number(opts.scale);
+    main.style.width = W * s + 'px'; main.style.height = H * s + 'px';
+  }
+}
+
+function bindSeg(id, key, after) {
+  const seg = document.getElementById(id);
+  seg.addEventListener('click', e => {
+    const btn = e.target.closest('button'); if (!btn) return;
+    seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    opts[key] = key === 'boosts' ? Number(btn.dataset.v) : btn.dataset.v;
+    after && after();
+  });
+}
+bindSeg('boostSeg', 'boosts', () => { drawThumbs(); if (!opts.playing) drawScene(mctx, PALETTES[opts.sel], lastT); });
+bindSeg('deathSeg', 'death', () => { drawThumbs(); if (!opts.playing) drawScene(mctx, PALETTES[opts.sel], lastT); });
+bindSeg('scaleSeg', 'scale', applyScale);
+
+const playBtn = document.getElementById('playBtn');
+playBtn.addEventListener('click', () => {
+  opts.playing = !opts.playing;
+  playBtn.textContent = opts.playing ? '일시정지' : '재생';
+  if (opts.playing) { startTime = performance.now() / 1000 - lastT; requestAnimationFrame(loop); }
+});
+
+let startTime = performance.now() / 1000, lastT = 1.2;
+function loop(now) {
+  if (!opts.playing) return;
+  lastT = now / 1000 - startTime;
+  drawScene(mctx, PALETTES[opts.sel], lastT);
+  requestAnimationFrame(loop);
+}
+
+window.addEventListener('resize', applyScale);
+if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { opts.playing = false; playBtn.textContent = '재생'; }
+select(opts.sel);
+applyScale();
+drawThumbs();
+drawScene(mctx, PALETTES[opts.sel], lastT);
+if (opts.playing) { startTime = performance.now() / 1000 - lastT; requestAnimationFrame(loop); }
+</script>

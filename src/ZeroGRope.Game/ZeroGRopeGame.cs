@@ -38,9 +38,10 @@ sealed class JsonBestStore : IBestStore
     }
 }
 
-public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
+public sealed partial class ZeroGRopeGame : Microsoft.Xna.Framework.Game
 {
-    static readonly Color Bg = Draw2D.Hex("#0A0C11");
+    static readonly Color Bg = Palette.Background;
+    readonly Sky _sky = new();
 
     readonly GraphicsDeviceManager _gdm;
     SpriteBatch _sb = null!;
@@ -48,6 +49,8 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
     readonly Camera _cam = new();
     readonly Hud _hud = new();
     readonly TuningMenu _menu = new();
+    readonly Effects _fx = new();
+    RenderTarget2D? _pixelTarget;   // 픽셀 모드: 저해상도로 그린 뒤 정수 배율로 확대
 
     GameState _state = null!;
     readonly string _rootDir;       // levels/ 와 config.json 이 있는 폴더
@@ -85,6 +88,9 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
         if (li >= 0 && li + 1 < args.Length) _startLevelId = args[li + 1];
         int ci = Array.IndexOf(args, "--capture");
         if (ci >= 0 && ci + 1 < args.Length) _capturePath = Path.GetFullPath(args[ci + 1]);
+        if (args.Contains("--smooth")) _cam.PixelMode = false;
+        int tai = Array.IndexOf(args, "--tas");
+        if (tai >= 0 && tai + 1 < args.Length) _tasArgPath = Path.GetFullPath(args[tai + 1]);
         int ti = Array.IndexOf(args, "--capture-tick");
         if (ti >= 0 && ti + 1 < args.Length && int.TryParse(args[ti + 1], out var t)) _captureTick = t;
         _gdm = new GraphicsDeviceManager(this)
@@ -137,8 +143,13 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
             if (si >= 0) _state.LoadLevel(si);
             else lvlErr ??= "NO LEVEL NAMED " + _startLevelId;
         }
-        if (_capturePath != null) _demo = BuildDemo();
-        else StartWatcher();
+        if (_capturePath != null) _demo = _tasArgPath != null ? TasFramesForCapture(_tasArgPath) : BuildDemo();
+        else
+        {
+            StartWatcher();
+            StartTasWatcher();
+            if (_tasArgPath != null) TasStart(_tasArgPath);
+        }
         UpdateViewSize();
         _cam.Snap(_state.Player.Pos);
         _prevKb = Keyboard.GetState();
@@ -280,6 +291,9 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
     protected override void UnloadContent()
     {
         _watcher?.Dispose();
+        _tasWatcher?.Dispose();
+        _pixelTarget?.Dispose();
+        _sky.Dispose();
         _d?.Dispose();
         _sb?.Dispose();
     }
@@ -309,7 +323,8 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
         var kb = Keyboard.GetState();
         var ms = Mouse.GetState();
 
-        if (Pressed(kb, _prevKb, Keys.Escape)) { Exit(); return; }
+        if (!ReadGlobalKeys(kb, dt)) return;
+        if (_tas.Active) { _prevKb = kb; _prevMouse = ms; return; } // TAS 재생 중엔 TAS 키만 (TasMode.cs)
 
         // 홀드: Ctrl(좌/우) = 풀기
         _reelOut = kb.IsKeyDown(Keys.LeftControl) || kb.IsKeyDown(Keys.RightControl);
@@ -328,12 +343,6 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
             _queue.Add(InputEvent.Level(_state.LevelIndex < 0 ? 0 : (_state.LevelIndex - 1 + n) % n));
         if (n > 0 && Pressed(kb, _prevKb, Keys.OemCloseBrackets))
             _queue.Add(InputEvent.Level(_state.LevelIndex < 0 ? 0 : (_state.LevelIndex + 1) % n));
-        if (Pressed(kb, _prevKb, Keys.F1)) _showDebug = !_showDebug;
-        if (Pressed(kb, _prevKb, Keys.F2)) _menu.Open = !_menu.Open;
-        if (Pressed(kb, _prevKb, Keys.F3)) SaveConfig();
-        if (Pressed(kb, _prevKb, Keys.F5)) ReloadCurrentLevel();
-
-        _menu.Update(kb, _prevKb, dt, _state.Config);
 
         // 마우스 (창 안에서만 버튼 누름을 받는다)
         bool inWindow = ms.X >= 0 && ms.Y >= 0 && ms.X < _cam.ViewW && ms.Y < _cam.ViewH;
@@ -358,6 +367,26 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
 
         _prevKb = kb;
         _prevMouse = ms;
+    }
+
+    /// <summary>게임·TAS 모드 공통 키 (Esc, F1~F6, F9, 튜닝 메뉴). 종료하면 false.</summary>
+    bool ReadGlobalKeys(KeyboardState kb, double dt)
+    {
+        if (Pressed(kb, _prevKb, Keys.Escape)) { Exit(); return false; }
+        if (Pressed(kb, _prevKb, Keys.F1)) _showDebug = !_showDebug;
+        if (Pressed(kb, _prevKb, Keys.F2)) _menu.Open = !_menu.Open;
+        if (Pressed(kb, _prevKb, Keys.F3)) SaveConfig();
+        if (Pressed(kb, _prevKb, Keys.F4))
+        {
+            _cam.PixelMode = !_cam.PixelMode;
+            _hud.Flash(_cam.PixelMode ? "PIXEL MODE" : "SMOOTH (VECTOR) MODE");
+        }
+        if (Pressed(kb, _prevKb, Keys.F5)) ReloadCurrentLevel();
+        if (Pressed(kb, _prevKb, Keys.F6)) { if (_tas.Active) TasStop(); else TasStartLatest(); }
+        if (Pressed(kb, _prevKb, Keys.F9) && !_tas.Active) SaveRecording(manual: true);
+        if (_tas.Active) TasKeys(kb);
+        _menu.Update(kb, _prevKb, dt, _state.Config);
+        return true;
     }
 
     void SaveConfig()
@@ -398,10 +427,16 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
         UpdateViewSize();
         double dt = 1.0 / _state.Config.PhysicsHz;
         long t = _state.Tick;
-        _state.Step(t < _demo!.Count ? _demo[(int)t] : InputFrame.Empty);
+        StepWithEffects(t < _demo!.Count ? _demo[(int)t] : InputFrame.Empty);
+        if (_tas.Active)
+        {
+            _tas.Index = (int)_state.Tick;
+            if (_state.Finished) _tas.FinishedAt ??= _state.FinishTicks;
+        }
         _state.UpdateEffects(dt);
         _hud.Update(dt);
         _cam.Update(dt, _state.Player.Pos, _state.Player.Vel, _state.Config);
+        _fx.Update(dt, _state, _cam.PixelMode, _cam);
         if (_state.Tick >= _captureTick) _captureNow = true;
     }
 
@@ -438,40 +473,102 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
         _wasActive = IsActive;
         if (IsActive) ReadInput(dt);
         ProcessWatcher(dt);
+        TasProcessWatcher();
 
-        // 고정 타임스텝 물리. 큐에 쌓인 이벤트는 다음 틱 시작에 처리.
-        _acc += dt;
         double step = 1.0 / _state.Config.PhysicsHz;
-        while (_acc >= step)
+        if (_tas.Active)
         {
-            var frame = new InputFrame { ReelIn = _reelIn, ReelOut = _reelOut, Events = _queue.ToArray() };
-            _queue.Clear();
-            _state.Step(frame);
-            _acc -= step;
-            _stepCount++;
+            // TAS 재생: 파일의 입력을 틱마다 넣는다 (일시정지·한 틱씩·빨리감기)
+            _stepCount += TasAdvance(dt, step);
+        }
+        else
+        {
+            // 고정 타임스텝 물리. 큐에 쌓인 이벤트는 다음 틱 시작에 처리.
+            _acc += dt;
+            while (_acc >= step)
+            {
+                var frame = new InputFrame { ReelIn = _reelIn, ReelOut = _reelOut, Events = _queue.ToArray() };
+                _queue.Clear();
+                StepWithEffects(frame, record: true);
+                _acc -= step;
+                _stepCount++;
+            }
         }
 
         _state.UpdateEffects(dt);
         _hud.Update(dt);
         _cam.Update(dt, _state.Player.Pos, _state.Player.Vel, _state.Config);
+        _fx.Update(dt, _state, _cam.PixelMode, _cam);
 
         base.Update(gameTime);
     }
 
+    /// <summary>물리 1틱 + 틱 전후를 비교해서 연출 사건 감지 (물리에는 영향 없음).</summary>
+    void StepWithEffects(InputFrame frame, bool record = false)
+    {
+        var before = Effects.Take(_state);
+        _state.Step(frame);
+        _fx.AfterTick(_state, before);
+        if (record) RecordStep(frame, before.Gen, before.Finished);
+    }
+
     protected override void Draw(GameTime gameTime)
     {
-        GraphicsDevice.Clear(Bg);
         UpdateViewSize();
         int W = _cam.ViewW, H = _cam.ViewH;
 
-        _sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp,
-                  DepthStencilState.None, RasterizerState.CullNone, null, _cam.Transform);
-        DrawWorld(W, H);
-        _sb.End();
+        if (_cam.PixelMode)
+        {
+            // 1) 저해상도 타깃에 월드를 아트 픽셀 단위로 그린다
+            var (artW, artH, ox, oy, bx, by) = _cam.PixelLayout();
+            if (_pixelTarget == null || _pixelTarget.Width < W + 2 || _pixelTarget.Height < H + 2)
+            {
+                _pixelTarget?.Dispose();
+                _pixelTarget = new RenderTarget2D(GraphicsDevice, W + 2, H + 2);
+            }
+            artW = Math.Min(artW, _pixelTarget.Width); artH = Math.Min(artH, _pixelTarget.Height);
+            GraphicsDevice.SetRenderTarget(_pixelTarget);
+            GraphicsDevice.Clear(Color.Transparent); // 하늘은 화면에 따로 그리고 그 위에 겹친다
+            GraphicsDevice.Viewport = new Viewport(0, 0, artW, artH);
+            float inv = (float)(1 / Camera.PixelWorld);
+            var toArt = Matrix.CreateTranslation((float)-ox, (float)-oy, 0) * Matrix.CreateScale(inv, inv, 1);
+            _sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp,
+                      DepthStencilState.None, RasterizerState.CullNone, null, toArt);
+            DrawWorld(ox, oy, ox + artW * Camera.PixelWorld, oy + artH * Camera.PixelWorld, true, (float)Camera.PixelWorld);
+            _sb.End();
+
+            // 2) 하늘 → 그 위에 월드를 정수 배율로 확대 (소수 부분은 위치로 밀어서 스크롤만 부드럽게)
+            GraphicsDevice.SetRenderTarget(null);
+            GraphicsDevice.Clear(Bg);
+            _sb.Begin(SpriteSortMode.Deferred, BlendState.Opaque, SamplerState.PointClamp,
+                      DepthStencilState.None, RasterizerState.CullNone);
+            DrawSky(W, H);
+            _sb.End();
+            _sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp,
+                      DepthStencilState.None, RasterizerState.CullNone);
+            _sb.Draw(_pixelTarget, new Vector2(bx, by), new Rectangle(0, 0, artW, artH), Color.White,
+                     0f, Vector2.Zero, (float)_cam.DisplayScale, SpriteEffects.None, 0f);
+            _sb.End();
+        }
+        else
+        {
+            GraphicsDevice.Clear(Bg);
+            _sb.Begin(SpriteSortMode.Deferred, BlendState.Opaque, SamplerState.PointClamp,
+                      DepthStencilState.None, RasterizerState.CullNone);
+            DrawSky(W, H);
+            _sb.End();
+            var tl = _cam.ScreenToWorld(0, 0);
+            var br = _cam.ScreenToWorld(W, H);
+            _sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp,
+                      DepthStencilState.None, RasterizerState.CullNone, null, _cam.Transform);
+            DrawWorld(tl.X, tl.Y, br.X, br.Y, false, (float)(1 / _cam.Scale));
+            _sb.End();
+        }
 
         _sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp,
                   DepthStencilState.None, RasterizerState.CullNone);
         _hud.Draw(_d, _state, W, H, _showDebug, _fps, _stepsLastSec);
+        TasDrawHud(W, H);
         _menu.Draw(_d, _state.Config, W);
         _sb.End();
 
@@ -481,92 +578,132 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
 
     static Vector2 V(Vec2d v) => new((float)v.X, (float)v.Y);
 
-    void DrawWorld(int W, int H)
+    void DrawSky(int W, int H)
+    {
+        var b = _state.Level.Bounds;
+        _sky.Draw(_sb, GraphicsDevice, W, H, _cam.X - (b.X + b.W / 2), _cam.Y - (b.Y + b.H / 2));
+    }
+
+    /// <summary>
+    /// 월드 그리기 (SpriteBatch에 월드 → 화면/아트 변환이 걸린 상태).
+    /// viewL..viewB: 보이는 월드 영역, px: 1픽셀의 월드 크기 (픽셀 모드 = 아트 픽셀, 벡터 모드 = 화면 픽셀).
+    /// </summary>
+    void DrawWorld(double viewL, double viewT, double viewR, double viewB, bool pixel, float px)
     {
         var s = _state;
         var cfg = s.Config;
         var L = s.Level;
         var p = s.Player;
-        float sc = (float)_cam.Scale;
-        float px1 = 1f / sc; // 화면 1픽셀 = 월드 단위
+        double time = _fx.Time;
 
-        // ---- 그리드 (100px)
-        var tl = _cam.ScreenToWorld(0, 0);
-        var br = _cam.ScreenToWorld(W, H);
-        var gridCol = Draw2D.Rgba(120, 140, 180, 0.07f);
-        const double g = 100;
-        for (double x = Math.Floor(tl.X / g) * g; x < br.X; x += g)
-            _d.Rect((float)x - px1 / 2, (float)tl.Y, px1, (float)(br.Y - tl.Y), gridCol);
-        for (double y = Math.Floor(tl.Y / g) * g; y < br.Y; y += g)
-            _d.Rect((float)tl.X, (float)y - px1 / 2, (float)(br.X - tl.X), px1, gridCol);
+        // 선 두께: 벡터 모드는 화면 픽셀 그대로, 픽셀 모드는 1~2 아트 픽셀로 맞춘다
+        float T(float screenPx) => pixel ? px * MathF.Max(1, MathF.Round(screenPx / 2)) : screenPx * px;
+        float Snap(float v) => pixel ? MathF.Floor(v / px) * px : v;
+
+        // ---- 배경: 별 (패럴랙스, 빠르면 늘어남)
+        Background.Draw(_d, _cam.X, _cam.Y, viewL, viewT, viewR, viewB, px, p.Vel, time);
 
         // ---- 벽
         foreach (var w in L.Walls)
-        {
-            string mode = w.EffectiveMode(cfg);
-            var fill = mode == "death" ? Draw2D.Hex("#7A1F2B") : mode == "stick" ? Draw2D.Hex("#1F3F7A") : Draw2D.Hex("#2B3142");
-            _d.Rect((float)w.X, (float)w.Y, (float)w.W, (float)w.H, fill);
-            if (w.Grapple) _d.RectOutline((float)w.X, (float)w.Y, (float)w.W, (float)w.H, 2 * px1, Draw2D.Hex("#9AD1FF"));
-            if (mode == "death") _d.RectOutline((float)w.X, (float)w.Y, (float)w.W, (float)w.H, 1.5f * px1, Draw2D.Hex("#FF5C6C"));
-        }
+            WallArt.Draw(_d, w, w.EffectiveMode(cfg), viewL, viewT, viewR, viewB);
 
         // ---- 골
         var goalC = new Vector2((float)L.Goal.X, (float)L.Goal.Y);
-        _d.FillCircle(goalC, (float)L.Goal.R, Draw2D.Hex("#7EE787", 0.18f), Math.Max(px1, 0.5f));
-        _d.Circle(goalC, (float)L.Goal.R, 3 * px1, Draw2D.Hex("#7EE787"));
+        _d.FillCircle(goalC, (float)L.Goal.R, Palette.Goal * 0.16f, Math.Max(px, 0.5f));
+        _d.Circle(goalC, (float)L.Goal.R, T(3), Palette.Goal);
 
         // ---- 앵커
         foreach (var a in L.Anchors)
         {
-            _d.FillCircle(V(a), 8, Draw2D.Hex("#FFD166"), Math.Max(px1, 0.5f));
-            _d.Circle(V(a), (float)cfg.AnchorHitRadius, 1.5f * px1, Draw2D.Hex("#FFD166", 0.35f));
+            bool hooked = s.Rope != null && (s.Rope.Anchor - a).Length < 1e-6;
+            _d.FillCircle(V(a), 8, hooked ? Color.White : Palette.AnchorCore, Math.Max(px, 0.5f));
+            if (hooked) _d.FillCircle(V(a), 5, Palette.AnchorCore, Math.Max(px, 0.5f));
+            _d.Circle(V(a), (float)cfg.AnchorHitRadius, T(1.5f), Palette.AnchorRing);
         }
 
-        // ---- 픽업
-        foreach (var pk in s.Pickups)
-            if (pk.Active) _d.FillDiamond(V(pk.Pos), 11, 14, Draw2D.Hex("#4DD9FF"), Math.Max(px1, 0.5f));
+        // ---- 픽업 (살짝 떠다님. 판정 위치는 그대로)
+        for (int i = 0; i < s.Pickups.Count; i++)
+        {
+            var pk = s.Pickups[i];
+            if (!pk.Active) continue;
+            float bob = Snap((float)Math.Sin(time * 3 + i) * 3);
+            var c = V(pk.Pos) + new Vector2(0, bob);
+            _d.FillDiamond(c, 11, 14, Palette.Boost, Math.Max(px, 0.5f));
+            _d.FillDiamond(c + new Vector2(-2, -4), 3, 4, Color.White * 0.7f, Math.Max(px, 0.5f));
+        }
 
         // ---- 조준선 (로프 없을 때)
         var ms = Mouse.GetState();
         var mw = _cam.ScreenToWorld(ms.X, ms.Y);
-        if (s.Rope == null && Physics.CastRope(s, mw.X, mw.Y) is { } c)
+        if (s.Rope == null && !s.Finished && Physics.CastRope(s, mw.X, mw.Y) is { } c2)
         {
-            bool ok = c.Hit is { Ok: true };
-            double len = c.Hit?.T ?? cfg.RopeMaxLength;
+            bool ok = c2.Hit is { Ok: true };
+            double len = c2.Hit?.T ?? cfg.RopeMaxLength;
             var from = V(p.Pos);
-            var to = new Vector2((float)(p.Pos.X + c.Ux * len), (float)(p.Pos.Y + c.Uy * len));
-            _d.DashedLine(from, to, 8 * px1, 8 * px1, 1.5f * px1, ok ? Draw2D.Rgba(255, 209, 102, 0.9f) : Draw2D.Rgba(200, 210, 230, 0.25f));
-            if (ok) _d.Circle(V(c.Hit!.Value.Point), 12, 2.5f * px1, Draw2D.Hex("#FFD166"));
+            var to = new Vector2((float)(p.Pos.X + c2.Ux * len), (float)(p.Pos.Y + c2.Uy * len));
+            float dash = pixel ? 3 * px : 8 * px;
+            _d.DashedLine(from, to, dash, dash, T(1.5f),
+                          ok ? Palette.AnchorCore * 0.9f : Palette.HudDim * 0.3f);
+            if (ok) _d.Circle(V(c2.Hit!.Value.Point), 12 + (float)Math.Sin(time * 10) * 1.5f, T(2.5f), Palette.AnchorCore);
         }
 
-        // ---- 로프
+        // ---- 로프: 팽팽하면 곧고 밝게, 느슨하면 출렁이며 흐리게
         if (s.Rope != null && s.GetRopeInfo() is { } ri)
         {
-            _d.Line(V(p.Pos), V(s.Rope.Anchor), (ri.Taut ? 2.5f : 1.5f) * px1,
-                    ri.Taut ? Draw2D.Hex("#FFE6A3") : Draw2D.Hex("#FFE6A3", 0.35f));
+            var a = V(p.Pos);
+            var b = V(s.Rope.Anchor);
+            if (ri.Taut)
+            {
+                _d.Line(a, b, T(2.5f), Palette.Rope);
+            }
+            else
+            {
+                var dv = b - a;
+                float dist = dv.Length();
+                var n = dist > 1e-3f ? new Vector2(-dv.Y, dv.X) / dist : Vector2.Zero;
+                float amp = MathF.Min(18, (float)(ri.L - ri.Dist) * 0.3f);
+                const int seg = 14;
+                var prev = a;
+                for (int i = 1; i <= seg; i++)
+                {
+                    float t = i / (float)seg;
+                    float off = MathF.Sin(t * MathF.PI) * amp * MathF.Sin((float)time * 9 + t * 5);
+                    var q = a + dv * t + n * off;
+                    _d.Line(prev, q, T(1.5f), Palette.Rope * 0.45f);
+                    prev = q;
+                }
+            }
             if (cfg.RopeStiffness < 1 || _showDebug)
-                _d.Circle(V(s.Rope.Anchor), (float)s.Rope.L, px1, Draw2D.Hex("#FFE6A3", 0.12f));
+                _d.Circle(b, (float)s.Rope.L, T(1), Palette.Rope * 0.12f);
         }
 
-        // ---- 부스트 이펙트
-        foreach (var f in s.BoostEffects)
-        {
-            float a = (float)(f.Life / BoostFx.Duration);
-            float l = 70 * (1.4f - a);
-            _d.Line(V(f.Pos), new Vector2((float)(f.Pos.X - f.Dir.X * l), (float)(f.Pos.Y - f.Dir.Y * l)),
-                    4 * px1, Draw2D.Rgba(77, 217, 255, a));
-        }
-
-        // ---- 플레이어 (충돌체와 정확히 같은 사각형, 회전 없음)
+        // ---- 잔상 → 플레이어
+        _fx.DrawBehindPlayer(_d, s);
         float hw = (float)cfg.PlayerWidth / 2, hh = (float)cfg.PlayerHeight / 2;
-        _d.Rect((float)p.Pos.X - hw, (float)p.Pos.Y - hh, hw * 2, hh * 2, Draw2D.Hex("#F4F7FB"));
+        var body = Effects.PlayerColor(p.Boosts);
+        if (_fx.PlayerFlash > 0) body = Color.White;
+        if (pixel)
+        {
+            // 아트 픽셀 격자에 맞춘 8×11 몸통 (28/2.5 = 11.2를 반올림해서 매 프레임 같은 크기)
+            float bw = MathF.Round(hw * 2 / px) * px, bh = MathF.Round(hh * 2 / px) * px;
+            float x = Snap((float)p.Pos.X - bw / 2), y = Snap((float)p.Pos.Y - bh / 2);
+            _d.Rect(x, y, bw, bh, body);
+            // 진행 방향 쪽에 눈(바이저) 2px
+            float face = p.Vel.X < -1 ? 0 : p.Vel.X > 1 ? 1 : 0.5f;
+            _d.Rect(x + MathF.Round((bw - 3 * px) * face / px) * px, y + 2 * px, 3 * px, 2 * px, Palette.Visor);
+        }
+        else
+        {
+            _d.Rect((float)p.Pos.X - hw, (float)p.Pos.Y - hh, hw * 2, hh * 2, body);
+        }
 
         // ---- 속도 화살표
         {
             const float vs = 0.15f;
             var from = V(p.Pos);
             var to = from + new Vector2((float)p.Vel.X, (float)p.Vel.Y) * vs;
-            _d.Line(from, to, 2 * px1, Draw2D.Hex("#FF9F43"));
+            var col = Palette.Arrow * (pixel ? 0.85f : 1f);
+            _d.Line(from, to, T(2), col);
             var dv = to - from;
             float len = dv.Length();
             if (len > 6)
@@ -574,9 +711,12 @@ public sealed class ZeroGRopeGame : Microsoft.Xna.Framework.Game
                 var u = dv / len;
                 var n = new Vector2(-u.Y, u.X);
                 float head = MathF.Min(10, len * 0.4f);
-                _d.Line(to, to - u * head + n * head * 0.5f, 2 * px1, Draw2D.Hex("#FF9F43"));
-                _d.Line(to, to - u * head - n * head * 0.5f, 2 * px1, Draw2D.Hex("#FF9F43"));
+                _d.Line(to, to - u * head + n * head * 0.5f, T(2), col);
+                _d.Line(to, to - u * head - n * head * 0.5f, T(2), col);
             }
         }
+
+        // ---- 파티클, 링
+        _fx.DrawOver(_d, px, pixel);
     }
 }

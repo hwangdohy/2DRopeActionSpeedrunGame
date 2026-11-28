@@ -11,8 +11,8 @@ public sealed class Hud
 
     static readonly string[] Controls =
     {
-        "LMB HOLD: ROPE   RMB HOLD: REEL IN   CTRL HOLD: REEL OUT   WASD+SHIFT: BOOST",
-        "R: RESTART   1-9 / [ ]: LEVEL   F1: DEBUG   F2: TUNING   F3: SAVE CONFIG   F5: RELOAD LEVELS   ESC: QUIT",
+        "LMB HOLD: ROPE   RMB HOLD: REEL IN   CTRL HOLD: REEL OUT   WASD+SHIFT: BOOST   F6: PLAY TAS   F9: SAVE RUN AS TAS",
+        "R: RESTART   1-9 / [ ]: LEVEL   F1: DEBUG   F2: TUNING   F3: SAVE CONFIG   F4: PIXEL/SMOOTH   F5: RELOAD LEVELS   ESC: QUIT",
     };
 
     string _msg = "";
@@ -23,7 +23,7 @@ public sealed class Hud
     {
         _msg = message;
         _msgTime = seconds;
-        _msgColor = error ? Draw2D.Hex("#FF8A80") : Draw2D.Hex("#7EE787");
+        _msgColor = error ? Draw2D.Hex("#FF8A80") : Palette.Goal;
     }
 
     public void Update(double dt) { if (_msgTime > 0) _msgTime -= dt; }
@@ -43,7 +43,7 @@ public sealed class Hud
         var p = s.Player;
 
         // ---- 부스트 (좌상단, 크게)
-        var boostColor = p.Boosts > 0 ? Draw2D.Hex("#4DD9FF") : Draw2D.Hex("#4A5468");
+        var boostColor = p.Boosts > 0 ? Palette.Boost : Palette.HudFaint;
         int slots = Math.Max(cfg.MaxBoosts, p.Boosts);
         for (int i = 0; i < slots; i++)
         {
@@ -51,17 +51,17 @@ public sealed class Hud
             if (i < p.Boosts) d.FillDiamond(c, 15, 21, boostColor);
             else d.DiamondOutline(c, 13, 19, 3, boostColor);
         }
-        d.Text($"BOOST {p.Boosts}/{cfg.MaxBoosts}", 22, 68, 2, Draw2D.Hex("#8FA3C4"));
+        d.Text($"BOOST {p.Boosts}/{cfg.MaxBoosts}", 22, 68, 2, Palette.HudDim);
 
         // ---- 타이머 (상단 가운데)
-        d.TextCentered(FormatTicks(s.ElapsedTicks, cfg.PhysicsHz), W / 2f, 16, 4, s.Finished ? Draw2D.Hex("#7EE787") : Color.White);
+        d.TextCentered(FormatTicks(s.ElapsedTicks, cfg.PhysicsHz), W / 2f, 16, 4, s.Finished ? Palette.Goal : Palette.Hud);
         string lvlNo = s.LevelIndex >= 0 ? $"[{s.LevelIndex + 1}/{s.Levels.Count}] " : "";
-        d.TextCentered($"BEST {FormatTicks(s.Best, cfg.PhysicsHz)}   ·   {lvlNo}{s.Level.Name}", W / 2f, 52, 2, Draw2D.Hex("#8FA3C4"));
-        d.TextCentered(s.Level.Hint ?? "", W / 2f, 74, 1.5f, Draw2D.Hex("#5D6B85"));
+        d.TextCentered($"BEST {FormatTicks(s.Best, cfg.PhysicsHz)}   ·   {lvlNo}{s.Level.Name}", W / 2f, 52, 2, Palette.HudDim);
+        d.TextCentered(s.Level.Hint ?? "", W / 2f, 74, 1.5f, Palette.HudFaint);
 
         // ---- 조작 안내 (좌하단)
         for (int i = 0; i < Controls.Length; i++)
-            d.Text(Controls[i], 20, H - 44 + i * 20, 1.5f, Draw2D.Hex("#5D6B85"));
+            d.Text(Controls[i], 20, H - 44 + i * 20, 1.5f, Palette.HudFaint);
 
         // ---- 짧은 알림
         if (_msgTime > 0)
@@ -74,9 +74,9 @@ public sealed class Hud
         if (s.Finished)
         {
             d.Rect(W / 2f - 260, H / 2f - 60, 520, 120, Draw2D.Rgba(5, 7, 11, 0.7f));
-            d.TextCentered(FormatTicks(s.FinishTicks, cfg.PhysicsHz), W / 2f, H / 2f - 40, 5, Draw2D.Hex("#7EE787"));
+            d.TextCentered(FormatTicks(s.FinishTicks, cfg.PhysicsHz), W / 2f, H / 2f - 40, 5, Palette.Goal);
             d.TextCentered(s.NewRecord ? "NEW BEST!  ·  R TO RESTART" : "R TO RESTART  ·  ] NEXT LEVEL",
-                W / 2f, H / 2f + 14, 2, s.NewRecord ? Draw2D.Hex("#FFD166") : Draw2D.Hex("#C7D2E6"));
+                W / 2f, H / 2f + 14, 2, s.NewRecord ? Palette.AnchorCore : Palette.Hud);
         }
 
         // ---- 사망 플래시
@@ -102,7 +102,7 @@ public sealed class Hud
             };
             float lh = 18;
             d.Rect(14, 96, 420, dl.Length * lh + 14, Draw2D.Rgba(5, 7, 11, 0.75f));
-            for (int i = 0; i < dl.Length; i++) d.Text(dl[i], 22, 104 + i * lh, 2, Draw2D.Hex("#C7D2E6"));
+            for (int i = 0; i < dl.Length; i++) d.Text(dl[i], 22, 104 + i * lh, 2, Palette.Hud);
         }
     }
 }
